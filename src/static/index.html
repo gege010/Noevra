@@ -4,28 +4,28 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="theme-color" content="#f2dfa4" />
+    <meta name="theme-color" content="#ffffff" />
     <meta
       name="description"
       content="Ask a research question and see which claims hold up, with the exact passages for and against each one."
     />
     <title>Noevra</title>
     <link rel="icon" href="/static/mark.svg" type="image/svg+xml" />
-    <link rel="preload" href="/static/fonts/SourceSans3.woff2" as="font" type="font/woff2" crossorigin />
-    <script src="/static/appearance.js?v=3.1.0"></script>
-    <link rel="stylesheet" href="/static/app.css?v=3.1.0" />
+    <link rel="preload" href="/static/fonts/Manrope.ttf" as="font" type="font/ttf" crossorigin />
+    <script src="/static/appearance.js?v=3.2.0"></script>
+    <link rel="stylesheet" href="/static/app.css?v=3.2.0" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
     <script src="/static/vendor/markdown-it/markdown-it.min.js" defer></script>
     <script src="/static/vendor/katex/katex.min.js" defer></script>
     <script src="/static/vendor/katex/contrib/auto-render.min.js" defer></script>
-    <script src="/static/markdown.js?v=3.1.0" defer></script>
-    <script src="/static/evidence-map.js?v=3.1.0" defer></script>
-    <script src="/static/controls.js?v=3.1.0" defer></script>
-    <script src="/static/oauth.js?v=3.1.0" defer></script>
-    <script src="/static/app.js?v=3.1.0" defer></script>
-    <script src="/static/report.js?v=3.1.0" defer></script>
-    <script src="/static/workspace.js?v=3.1.0" defer></script>
-    <script src="/static/providers.js?v=3.1.0" defer></script>
+    <script src="/static/markdown.js?v=3.2.0" defer></script>
+    <script src="/static/evidence-map.js?v=3.2.0" defer></script>
+    <script src="/static/controls.js?v=3.2.0" defer></script>
+    <script src="/static/oauth.js?v=3.2.0" defer></script>
+    <script src="/static/app.js?v=3.2.0" defer></script>
+    <script src="/static/report.js?v=3.2.0" defer></script>
+    <script src="/static/workspace.js?v=3.2.0" defer></script>
+    <script src="/static/providers.js?v=3.2.0" defer></script>
   </head>
   <body>
     <svg
@@ -117,12 +117,11 @@
     </header>
     <main id="mainContent" tabindex="-1">
       <section id="homeView" class="view home-view" aria-labelledby="homeTitle">
-        <svg class="contours" id="contours" viewBox="-500 -500 1000 1000" aria-hidden="true"></svg>
         <div class="ask">
           <h1 id="homeTitle">Ask a question.<br />Find out what holds up.</h1>
           <form id="researchForm" novalidate>
             <div class="composer">
-              <label for="queryInput">Your question</label>
+              <label class="visually-hidden" for="queryInput">Your question</label>
               <textarea
                 id="queryInput"
                 rows="2"
@@ -140,29 +139,23 @@
                   placeholder="Studies since 2020. Separate self-reported from measured output."
                 ></textarea>
               </details>
-              <fieldset class="depth" id="depthField">
-                <legend>Depth</legend>
-                <div class="profile">
-                  <svg viewBox="0 0 600 112" preserveAspectRatio="none" aria-hidden="true">
-                    <clipPath id="seaClip"><path d="M0 0H600V104C540 108 470 101 440 97C400 91 408 71 366 68C320 64 270 71 240 66C202 59 208 41 166 39C110 35 60 42 0 36Z" /></clipPath>
-                    <g clip-path="url(#seaClip)"><rect class="water quick" width="200.5" height="112" /><rect class="water standard" x="200" width="200.5" height="112" /><rect class="water deep" x="400" width="200" height="112" /></g>
-                    <path class="seabed" d="M0 36C60 42 110 35 166 39C208 41 202 59 240 66C270 71 320 64 366 68C408 71 400 91 440 97C470 101 540 108 600 104" />
-                  </svg>
-                  <label class="quick"><input type="radio" name="depth" value="quick" /><span>Quick</span></label>
-                  <label class="standard"><input type="radio" name="depth" value="standard" checked /><span>Standard</span></label>
-                  <label class="deep"><input type="radio" name="depth" value="deep" /><span>Deep</span></label>
-                  <i class="lead-line" aria-hidden="true"></i>
-                </div>
-                <p id="depthNote"></p>
-              </fieldset>
-              <div class="composer-actions">
-                <button class="primary-button" id="startResearchBtn" type="submit">Start research</button>
-                <button class="secondary-button" id="draftPlanBtn" type="button">Review the plan first</button>
+              <div class="composer-bar">
+                <fieldset class="depth" id="depthField">
+                  <legend class="visually-hidden">Depth</legend>
+                  <label><input type="radio" name="depth" value="quick" /><span>Quick</span></label>
+                  <label><input type="radio" name="depth" value="standard" checked /><span>Standard</span></label>
+                  <label><input type="radio" name="depth" value="deep" /><span>Deep</span></label>
+                </fieldset>
                 <button class="model-control" type="button" data-action="model">
                   <span class="visually-hidden">Model:</span><span id="composerModel">Choose model</span
                   ><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg>
                 </button>
+                <button class="primary-button" id="startResearchBtn" type="submit">Start research</button>
               </div>
+            </div>
+            <div class="composer-foot">
+              <p id="depthNote" aria-live="polite"></p>
+              <button class="text-button" id="draftPlanBtn" type="button">Review the plan first</button>
             </div>
             <p class="form-error" id="formError" role="alert" hidden></p>
             <div class="connection-hint" id="connectionHint" role="status" hidden>
@@ -173,7 +166,7 @@
             </div>
           </form>
           <div class="starters" aria-labelledby="startersTitle">
-            <h2 id="startersTitle">Or start from one of these</h2>
+            <h2 id="startersTitle">Or try one of these</h2>
             <button type="button" data-domain="cs_ai" data-query="How do retrieval-augmented generation and fine-tuning compare for domain-specific question answering?">
               When is retrieval better than fine-tuning a language model?
             </button>
@@ -606,8 +599,8 @@
               <label for="appearanceTheme">Color theme</label
               ><select id="appearanceTheme" data-segments>
                 <option value="system">Match device</option>
-                <option value="light">Day</option>
-                <option value="dark">Night</option>
+                <option value="light">Light</option>
+                <option value="dark">Dark</option>
               </select>
             </div>
             <div class="field">

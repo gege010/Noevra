@@ -166,33 +166,9 @@ async function openJob(id) {
 }
 
 /* Asking */
-const SEARCHES = { quick: 3, standard: 5, deep: 8 };
 function setDepth(value) {
   document.querySelector(`[name="depth"][value="${value}"]`).checked = true;
   $("depthNote").textContent = DEPTHS[value];
-  $("contours").dataset.depth = value;
-  [...$("contours").children].forEach((line, n) => line.classList.toggle("on", n < SEARCHES[value]));
-}
-/* Depth contours around the first page's map: one line for each search the depth allows. */
-function drawContours() {
-  const line = (n) => {
-    const size = 232 + n * 38;
-    const points = Array.from({ length: 24 }, (_, i) => {
-      const turn = (i / 24) * 2 * Math.PI;
-      const drift = 1 + 0.085 * Math.sin(2 * turn + 0.6 + n * 0.13) + 0.055 * Math.sin(3 * turn + 2.1 - n * 0.17) + 0.02 * Math.sin(5 * turn + n * 0.4);
-      return [Math.cos(turn) * size * drift, Math.sin(turn) * size * 0.93 * drift];
-    });
-    // Smooth closed curve through every point.
-    const at = (i) => points[(i + 24) % 24];
-    const f = (v) => v.toFixed(1);
-    return (
-      points.reduce((path, [x, y], i) => {
-        const [a, b, c] = [at(i - 1), at(i + 1), at(i + 2)];
-        return `${path}C${f(x + (b[0] - a[0]) / 6)} ${f(y + (b[1] - a[1]) / 6)} ${f(b[0] - (c[0] - x) / 6)} ${f(b[1] - (c[1] - y) / 6)} ${f(b[0])} ${f(b[1])}`;
-      }, `M${f(points[0][0])} ${f(points[0][1])}`) + "Z"
-    );
-  };
-  $("contours").innerHTML = Array.from({ length: 8 }, (_, n) => `<path style="--n:${n}" d="${line(n)}"/>`).join("");
 }
 const depth = () => document.querySelector('[name="depth"]:checked').value;
 function read(key) {
@@ -362,8 +338,8 @@ async function renderHomeMap() {
     try {
       report = await request(`/api/v1/research/${latest.job_id}/report`);
     } catch {}
-  host.innerHTML = '<div class="map-host"></div><div class="home-map-note"></div>';
-  const [map, note] = host.children;
+  host.innerHTML = '<div class="home-map-note"></div><div class="map-host"></div>';
+  const [note, map] = host.children;
   if (report) {
     window.NoevraMap.mount(map, report.sources, report.evidence_matrix, {
       onSelect: () => go(`#/r/${report.job_id}`),
@@ -761,7 +737,6 @@ async function loadWorkspace() {
   route();
 }
 async function init() {
-  drawContours();
   window.NoevraWorkspace.init();
   window.NoevraControls.init();
   bindEvents();

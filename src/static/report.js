@@ -137,7 +137,7 @@ function renderOpenQuestions() {
 
 /* One detail view, used beside the article and in the sheet on small screens. */
 const STANCE = { supports: "For", weakens: "Against" };
-const STATION = `<svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><path d="M11 2L20.5 18H1.5Z"/><circle cx="11" cy="12.7" r="2.2"/></svg>`;
+const STATION = `<svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><circle cx="11" cy="10" r="6"/></svg>`;
 function passage(entry, withSource = true) {
   const index = sourceIndex(entry.source_id);
   const source = state.report.sources[index];
@@ -276,9 +276,9 @@ function renderSources() {
         .map(({ source, index }) => {
           const link = sourceUrl(source);
           const used = uses.get(source.source_id);
-          const { LANES, laneMark, readMark } = window.NoevraMap;
+          const { LANES, laneMark } = window.NoevraMap;
           const facts = [
-            READ_LEVELS[source.read] && readMark(source.read) + READ_LEVELS[source.read],
+            READ_LEVELS[source.read] && READ_LEVELS[source.read],
             LANES[source.lane] && laneMark(source.lane) + LANES[source.lane].label,
             used ? `Used in ${plural(used, "claim")}` : "Not quoted",
           ].filter(Boolean);
