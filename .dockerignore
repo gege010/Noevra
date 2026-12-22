@@ -4,10 +4,8 @@
 !.env.example
 .venv
 venv
-.agents
-.codex
 .claude
-.agent
+CLAUDE.md
 __pycache__
 *.pyc
 .pytest_cache
