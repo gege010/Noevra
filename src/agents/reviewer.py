@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import structlog
 from langchain_core.messages import SystemMessage, HumanMessage
+from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.state import AgentState
 from src.agents.contracts import ReviewOutput, json_object
 from src.agents.llm_factory import create_llm
@@ -44,6 +45,19 @@ async def reviewer_node(state: AgentState) -> dict:
     budget_exhausted = len(state.get("sources", [])) >= state.get("sources_limit", 20) or state.get(
         "current_iteration", 0
     ) >= state.get("max_iterations", 10)
+
+    if state.get("step_logs") and state["step_logs"][-1].get("evidence_only"):
+        critique = {
+            "verdict": "UNAVAILABLE",
+            "weaknesses": ["Evidence only. Human review required."],
+        }
+        return {
+            "review_score": 0.0,
+            "review_critique": critique,
+            "status": "done",
+            "step_logs": state["step_logs"]
+            + [{"node": "reviewer", "title": "Human review required", "critique": critique}],
+        }
 
     # If draft is empty or too short
     if not draft or len(draft.split()) < 200:
@@ -113,7 +127,7 @@ Return ONLY valid JSON matching this schema:
 }}"""
 
     messages = [
-        SystemMessage(content=REVIEWER_SYSTEM),
+        SystemMessage(content=REVIEWER_SYSTEM + UNTRUSTED_DATA),
         HumanMessage(content=prompt),
     ]
 

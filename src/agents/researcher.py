@@ -3,6 +3,7 @@
 from __future__ import annotations
 import asyncio
 import structlog
+from src.agents.evidence import has_text
 from src.agents.state import AgentState
 from src.agents.tools import crossref_search, arxiv_search, pubmed_search, tavily_search
 
@@ -14,7 +15,7 @@ async def researcher_node(state: AgentState) -> dict:
     plan = state.get("plan", [])
     existing_sources = list(state.get("sources", []))
     seen_urls = {s.get("url") for s in existing_sources if s.get("url")}
-    seen_dois = {s.get("doi") for s in existing_sources if s.get("doi")}
+    seen_dois = {s.get("doi").casefold() for s in existing_sources if s.get("doi")}
     seen_titles = {s.get("title", "").lower().strip() for s in existing_sources if s.get("title")}
 
     new_sources = []
@@ -76,43 +77,42 @@ async def researcher_node(state: AgentState) -> dict:
     source_budget = state.get("sources_limit", 20)
     semaphore = asyncio.Semaphore(3)
 
-    async def retrieve(task):
+    engines = {
+        "crossref": crossref_search,
+        "pubmed": pubmed_search,
+        "arxiv": arxiv_search,
+        "web": tavily_search,
+    }
+    requests = {}
+
+    async def fetch(engine, query):
         async with semaphore:
-            return await execute_search(task)
-
-    async def execute_search(task):
-        query = task.get("search_query", state["query"])
-        target_engine = task.get("target_engine", "crossref")
-
-        results = []
-        try:
-            if target_engine == "pubmed" and state.get("include_academic", True):
-                results = await pubmed_search(query, max_results=per_task_limit)
-                if not results:
-                    results = await crossref_search(query, max_results=per_task_limit)
-            elif target_engine == "arxiv" and state.get("include_academic", True):
-                results = await arxiv_search(query, max_results=per_task_limit)
-                if not results:
-                    results = await crossref_search(query, max_results=per_task_limit)
-            elif target_engine == "crossref" and state.get("include_academic", True):
-                results = await crossref_search(query, max_results=per_task_limit)
-            else:
-                if state.get("include_web", True):
-                    results = await tavily_search(query, max_results=per_task_limit)
-                if not results and state.get("include_academic", True):
-                    results = await crossref_search(query, max_results=per_task_limit)
-        except Exception as e:
-            logger.warning("vector_search_failed", engine=target_engine, error=type(e).__name__)
-            # Fallback to crossref
             try:
-                results = (
-                    await crossref_search(query, max_results=per_task_limit)
-                    if state.get("include_academic", True)
-                    else []
+                return await asyncio.wait_for(
+                    engines[engine](query, max_results=per_task_limit), timeout=25
                 )
-            except Exception:
-                results = []
+            except Exception as exc:
+                logger.warning("search_failed", engine=engine, error=type(exc).__name__)
+                return []
 
+    async def shared(engine, query):
+        key = (engine, " ".join(query.split()))
+        if key not in requests:
+            requests[key] = asyncio.create_task(fetch(*key))
+        return await requests[key]
+
+    async def retrieve(task):
+        query = task.get("search_query") or state["query"]
+        engine = task.get("target_engine", "crossref")
+        academic = state.get("include_academic", True)
+        web = state.get("include_web", True)
+        if not academic:
+            engine = "web"
+        elif engine not in engines or (engine == "web" and not web):
+            engine = "crossref"
+        results = await shared(engine, query) if academic or web else []
+        if not results and academic and engine != "crossref":
+            results = await shared("crossref", query)
         return task, results
 
     batches = (
@@ -127,6 +127,8 @@ async def researcher_node(state: AgentState) -> dict:
         for task, results in batches:
             if index < len(results):
                 interleaved.append((task, results[index]))
+    # Stable partition preserves lane order within each evidence class.
+    interleaved.sort(key=lambda pair: not has_text(pair[1]))
     for task, result in interleaved:
         lane = task.get("lane", "primary")
         results = [result]
@@ -135,7 +137,7 @@ async def researcher_node(state: AgentState) -> dict:
             if len(existing_sources) + len(new_sources) >= source_budget:
                 break
             url = r.get("url", "")
-            doi = r.get("doi", "")
+            doi = (r.get("doi") or "").casefold()
             title = r.get("title", "").lower().strip()
 
             if (
@@ -186,6 +188,7 @@ async def researcher_node(state: AgentState) -> dict:
         "title": "Empirical & Academic Evidence Retrieved",
         "detail": f"Gathered {len(all_sources)} retrieved sources across functional search lanes.",
         "stats": engine_stats,
+        "search_calls": len(requests),
         "sample_sources": [
             {
                 "id": s.get("source_id"),

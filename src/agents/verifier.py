@@ -5,6 +5,7 @@ import json
 from datetime import date
 import structlog
 from langchain_core.messages import SystemMessage, HumanMessage
+from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.state import AgentState
 from src.agents.contracts import VerificationOutput, json_object
 from src.agents.evidence import validate_claim
@@ -82,7 +83,7 @@ Investigation Date (as_of): {current_date}
 Language: {state.get("language", "en")}
 
 Analyze the following retrieved sources and compile a rigorous Evidence Ledger:
-{json.dumps(source_summaries, indent=2)}
+{json.dumps(source_summaries, ensure_ascii=False)}
 
 Return ONLY valid JSON matching this schema:
 {{
@@ -128,7 +129,7 @@ Return ONLY valid JSON matching this schema:
 }}"""
 
     messages = [
-        SystemMessage(content=VERIFIER_SYSTEM),
+        SystemMessage(content=VERIFIER_SYSTEM + UNTRUSTED_DATA),
         HumanMessage(content=prompt),
     ]
 
@@ -145,16 +146,9 @@ Return ONLY valid JSON matching this schema:
         for idx, item in enumerate(raw_ledger):
             if not isinstance(item, dict):
                 continue
+            if not isinstance(item.get("claim"), str) or not item["claim"].strip():
+                continue
             item = validate_claim(item, sources[:20], idx, current_date)
-            if "claim_id" not in item:
-                item["claim_id"] = f"C-{idx + 1:02d}"
-            if "status" not in item:
-                item["status"] = "supported"
-            if "last_checked" not in item:
-                item["last_checked"] = current_date
-            if "open_question" not in item:
-                item["open_question"] = ""
-
             # Categorize unverified / contested
             if item.get("status") == "unverified":
                 unverified_claims.append(item)
@@ -207,13 +201,13 @@ Return ONLY valid JSON matching this schema:
                         "published_at": year,
                         "accessed_at": current_date,
                         "passage": passage,
-                        "stance": "supports",
+                        "stance": "neutral",
                     }
                 ],
                 "last_checked": current_date,
                 "open_question": "",
                 "reason": "Verifier failed; source metadata does not establish a claim.",
-                "supporting_source_indices": [idx + 1],
+                "supporting_source_indices": [],
                 "primary_author_year": f"{auth_str}, {year}",
                 "quantitative_metric": passage[:120],
                 "credibility_tier": tier,
