@@ -1,7 +1,7 @@
 /* Noevra workspace: asking, planning, following a run and the library. */
 "use strict";
 const { esc, safeUrl, renderMarkdown, inlineMarkdown } = window.NoevraMarkdown;
-const { statusMark } = window.NoevraMap;
+const { statusMark, laneMark, thumb } = window.NoevraMap;
 const $ = (id) => document.getElementById(id);
 const icons = (name) => `<svg class="icon" aria-hidden="true"><use href="#i-${name}"/></svg>`;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
@@ -166,9 +166,33 @@ async function openJob(id) {
 }
 
 /* Asking */
+const SEARCHES = { quick: 3, standard: 5, deep: 8 };
 function setDepth(value) {
   document.querySelector(`[name="depth"][value="${value}"]`).checked = true;
   $("depthNote").textContent = DEPTHS[value];
+  $("contours").dataset.depth = value;
+  [...$("contours").children].forEach((line, n) => line.classList.toggle("on", n < SEARCHES[value]));
+}
+/* Depth contours around the first page's map: one line for each search the depth allows. */
+function drawContours() {
+  const line = (n) => {
+    const size = 232 + n * 38;
+    const points = Array.from({ length: 24 }, (_, i) => {
+      const turn = (i / 24) * 2 * Math.PI;
+      const drift = 1 + 0.085 * Math.sin(2 * turn + 0.6 + n * 0.13) + 0.055 * Math.sin(3 * turn + 2.1 - n * 0.17) + 0.02 * Math.sin(5 * turn + n * 0.4);
+      return [Math.cos(turn) * size * drift, Math.sin(turn) * size * 0.93 * drift];
+    });
+    // Smooth closed curve through every point.
+    const at = (i) => points[(i + 24) % 24];
+    const f = (v) => v.toFixed(1);
+    return (
+      points.reduce((path, [x, y], i) => {
+        const [a, b, c] = [at(i - 1), at(i + 1), at(i + 2)];
+        return `${path}C${f(x + (b[0] - a[0]) / 6)} ${f(y + (b[1] - a[1]) / 6)} ${f(b[0] - (c[0] - x) / 6)} ${f(b[1] - (c[1] - y) / 6)} ${f(b[0])} ${f(b[1])}`;
+      }, `M${f(points[0][0])} ${f(points[0][1])}`) + "Z"
+    );
+  };
+  $("contours").innerHTML = Array.from({ length: 8 }, (_, n) => `<path style="--n:${n}" d="${line(n)}"/>`).join("");
 }
 const depth = () => document.querySelector('[name="depth"]:checked').value;
 function read(key) {
@@ -389,7 +413,7 @@ function renderPlan() {
   $("planLanes").innerHTML = Object.entries(LANE_NOTES)
     .map(
       ([lane, [name, note]]) =>
-        `<section data-lane-group="${lane}"><h3>${name}</h3><p class="lane-note">${note}</p>${vectors
+        `<section data-lane-group="${lane}"><h3>${laneMark(lane)}${name}</h3><p class="lane-note">${note}</p>${vectors
           .filter((v) => v.lane === lane)
           .map((v) => searchRow(v, lane))
           .join("")}<button class="text-button" type="button" data-add-search="${lane}">Add a search</button></section>`,
@@ -459,7 +483,7 @@ function renderRun(job) {
     const kind = failed
       ? i < last ? "done" : ""
       : i < current ? "done" : i === current ? "current" : "";
-    return `<span class="${kind}"${kind === "current" ? ' aria-current="step"' : ""}>${name}</span>`;
+    return `<span class="${kind}"${kind === "current" ? ' aria-current="step"' : ""}><b>${name}</b></span>`;
   }).join("");
   const rounds = logs.filter((log) => log.node === "researcher").length;
   const waiting = !failed && state.waiting?.until > Date.now();
@@ -490,9 +514,9 @@ function renderRun(job) {
 }
 function logEntry(log) {
   const searches = log.vectors?.length
-    ? `<ul>${log.vectors.map((v) => `<li>${esc(v.search_query)} <span>${esc(ENGINES[v.target_engine] || v.target_engine || "")}</span></li>`).join("")}</ul>`
+    ? `<ul>${log.vectors.map((v) => `<li>${laneMark(v.lane)}${esc(v.search_query)} <span>${esc(ENGINES[v.target_engine] || v.target_engine || "")}</span></li>`).join("")}</ul>`
     : "";
-  return `<li><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}</li>`;
+  return `<li class="leg"><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}</li>`;
 }
 async function refreshRun(id) {
   if (state.jobId !== id) return;
@@ -620,8 +644,12 @@ function renderLibrary() {
         : '<div class="empty"><h2>Nothing here yet</h2><p>Every investigation you start is kept here, finished or not.</p><a class="primary-button" href="#/">Ask a question</a></div>';
     return;
   }
+  let month = "";
   $("libraryList").innerHTML = jobs
     .map((job) => {
+      const date = new Date(`${job.created_at}Z`);
+      const name = Number.isNaN(date.valueOf()) ? "" : date.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+      const heading = name && name !== month ? `<h2 class="library-month">${esc((month = name))}</h2>` : "";
       const facts = [
         formatDate(job.created_at),
         job.depth ? job.depth[0].toUpperCase() + job.depth.slice(1) : "",
@@ -632,7 +660,8 @@ function renderLibrary() {
         : job.status === "failed"
           ? '<span class="library-state failed">Stopped</span>'
           : balance(job.claims);
-      return `<article class="library-item"><a href="#/r/${esc(job.job_id)}">${esc(questionOf(job))}</a><p>${facts.map((fact) => `<span>${esc(fact)}</span>`).join("")}</p>${note}${isRunning(job) ? "" : `<button class="icon-button" type="button" data-delete="${esc(job.job_id)}" aria-label="Delete ${esc(questionOf(job))}">${icons("trash")}</button>`}</article>`;
+      const kind = isRunning(job) ? "running" : job.status === "failed" ? "stopped" : "";
+      return `${heading}<article class="library-item ${kind}">${thumb(job.map, kind)}<a href="#/r/${esc(job.job_id)}">${esc(questionOf(job))}</a><p>${facts.map((fact) => `<span>${esc(fact)}</span>`).join("")}</p>${note}${isRunning(job) ? "" : `<button class="icon-button" type="button" data-delete="${esc(job.job_id)}" aria-label="Delete ${esc(questionOf(job))}">${icons("trash")}</button>`}</article>`;
     })
     .join("");
 }
@@ -732,6 +761,7 @@ async function loadWorkspace() {
   route();
 }
 async function init() {
+  drawContours();
   window.NoevraWorkspace.init();
   window.NoevraControls.init();
   bindEvents();

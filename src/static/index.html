@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="theme-color" content="#f0f5f4" />
+    <meta name="theme-color" content="#f2dfa4" />
     <meta
       name="description"
       content="Ask a research question and see which claims hold up, with the exact passages for and against each one."
@@ -12,20 +12,20 @@
     <title>Noevra</title>
     <link rel="icon" href="/static/mark.svg" type="image/svg+xml" />
     <link rel="preload" href="/static/fonts/SourceSans3.woff2" as="font" type="font/woff2" crossorigin />
-    <script src="/static/appearance.js?v=3.0.0"></script>
-    <link rel="stylesheet" href="/static/app.css?v=3.0.0" />
+    <script src="/static/appearance.js?v=3.1.0"></script>
+    <link rel="stylesheet" href="/static/app.css?v=3.1.0" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
     <script src="/static/vendor/markdown-it/markdown-it.min.js" defer></script>
     <script src="/static/vendor/katex/katex.min.js" defer></script>
     <script src="/static/vendor/katex/contrib/auto-render.min.js" defer></script>
-    <script src="/static/markdown.js?v=3.0.0" defer></script>
-    <script src="/static/evidence-map.js?v=3.0.0" defer></script>
-    <script src="/static/controls.js?v=3.0.0" defer></script>
-    <script src="/static/oauth.js?v=3.0.0" defer></script>
-    <script src="/static/app.js?v=3.0.0" defer></script>
-    <script src="/static/report.js?v=3.0.0" defer></script>
-    <script src="/static/workspace.js?v=3.0.0" defer></script>
-    <script src="/static/providers.js?v=3.0.0" defer></script>
+    <script src="/static/markdown.js?v=3.1.0" defer></script>
+    <script src="/static/evidence-map.js?v=3.1.0" defer></script>
+    <script src="/static/controls.js?v=3.1.0" defer></script>
+    <script src="/static/oauth.js?v=3.1.0" defer></script>
+    <script src="/static/app.js?v=3.1.0" defer></script>
+    <script src="/static/report.js?v=3.1.0" defer></script>
+    <script src="/static/workspace.js?v=3.1.0" defer></script>
+    <script src="/static/providers.js?v=3.1.0" defer></script>
   </head>
   <body>
     <svg
@@ -62,6 +62,9 @@
         </symbol>
         <symbol id="i-file" viewBox="0 0 24 24">
           <path d="M14 3H5v18h14V8Zm0 0v5h5M8 12h8m-8 4h6" />
+        </symbol>
+        <symbol id="i-again" viewBox="0 0 24 24">
+          <path d="M19 12a7 7 0 1 1-2.2-5.1L19 9m0-5v5h-5" />
         </symbol>
         <symbol id="i-check" viewBox="0 0 24 24">
           <path d="m5 12 4 4L19 6" />
@@ -114,6 +117,7 @@
     </header>
     <main id="mainContent" tabindex="-1">
       <section id="homeView" class="view home-view" aria-labelledby="homeTitle">
+        <svg class="contours" id="contours" viewBox="-500 -500 1000 1000" aria-hidden="true"></svg>
         <div class="ask">
           <h1 id="homeTitle">Ask a question.<br />Find out what holds up.</h1>
           <form id="researchForm" novalidate>
@@ -121,7 +125,7 @@
               <label for="queryInput">Your question</label>
               <textarea
                 id="queryInput"
-                rows="3"
+                rows="2"
                 maxlength="1500"
                 placeholder="Does remote work make software teams less productive?"
                 aria-describedby="formError"
@@ -138,9 +142,17 @@
               </details>
               <fieldset class="depth" id="depthField">
                 <legend>Depth</legend>
-                <label><input type="radio" name="depth" value="quick" /><span>Quick</span></label>
-                <label><input type="radio" name="depth" value="standard" checked /><span>Standard</span></label>
-                <label><input type="radio" name="depth" value="deep" /><span>Deep</span></label>
+                <div class="profile">
+                  <svg viewBox="0 0 600 112" preserveAspectRatio="none" aria-hidden="true">
+                    <clipPath id="seaClip"><path d="M0 0H600V104C540 108 470 101 440 97C400 91 408 71 366 68C320 64 270 71 240 66C202 59 208 41 166 39C110 35 60 42 0 36Z" /></clipPath>
+                    <g clip-path="url(#seaClip)"><rect class="water quick" width="200.5" height="112" /><rect class="water standard" x="200" width="200.5" height="112" /><rect class="water deep" x="400" width="200" height="112" /></g>
+                    <path class="seabed" d="M0 36C60 42 110 35 166 39C208 41 202 59 240 66C270 71 320 64 366 68C408 71 400 91 440 97C470 101 540 108 600 104" />
+                  </svg>
+                  <label class="quick"><input type="radio" name="depth" value="quick" /><span>Quick</span></label>
+                  <label class="standard"><input type="radio" name="depth" value="standard" checked /><span>Standard</span></label>
+                  <label class="deep"><input type="radio" name="depth" value="deep" /><span>Deep</span></label>
+                  <i class="lead-line" aria-hidden="true"></i>
+                </div>
                 <p id="depthNote"></p>
               </fieldset>
               <div class="composer-actions">
@@ -216,30 +228,32 @@
       <section id="reportView" class="view report-view" aria-labelledby="reportTitle" hidden>
         <header class="report-heading">
           <h1 id="reportTitle"></h1>
+          <div id="claimStrip" class="claim-strip" role="group" aria-label="Claims checked"></div>
           <p id="reportStats" class="lead"></p>
           <p id="reportWarning" class="report-warning" hidden></p>
           <div class="report-bar">
             <div class="report-tabs" role="tablist" aria-label="Report views">
               <button role="tab" id="tabDocument" data-tab="Document" aria-controls="panelDocument" aria-selected="true">Report</button>
-              <button role="tab" id="tabEvidence" data-tab="Evidence" aria-controls="panelEvidence" aria-selected="false" tabindex="-1">Evidence</button>
-              <button role="tab" id="tabSources" data-tab="Sources" aria-controls="panelSources" aria-selected="false" tabindex="-1">Sources</button>
+              <button role="tab" id="tabEvidence" data-tab="Evidence" aria-controls="panelEvidence" aria-selected="false" tabindex="-1">Evidence<span id="countEvidence"></span></button>
+              <button role="tab" id="tabSources" data-tab="Sources" aria-controls="panelSources" aria-selected="false" tabindex="-1">Sources<span id="countSources"></span></button>
               <button role="tab" id="tabProcess" data-tab="Process" aria-controls="panelProcess" aria-selected="false" tabindex="-1">Method</button>
-              <button role="tab" id="tabNotes" data-tab="Notes" aria-controls="panelNotes" aria-selected="false" tabindex="-1">Notes</button>
+              <button role="tab" id="tabNotes" data-tab="Notes" aria-controls="panelNotes" aria-selected="false" tabindex="-1">Notes<span id="countNotes"></span></button>
             </div>
             <div class="report-exports">
-              <button class="text-button" id="copyReportBtn" type="button">Copy</button>
+              <button class="tool-button" id="copyReportBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>Copy</button>
               <details class="export-menu">
-                <summary class="text-button">Export<svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
+                <summary class="tool-button"><svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>Export</summary>
                 <div class="export-options">
-                  <button data-export="pdf" type="button">PDF</button>
-                  <button data-export="download" type="button">Markdown</button>
-                  <button data-export="bibtex" type="button">BibTeX references</button>
+                  <button data-export="pdf" type="button">PDF<small>Typeset, ready to share</small></button>
+                  <button data-export="download" type="button">Markdown<small>Plain text with links</small></button>
+                  <button data-export="bibtex" type="button">BibTeX<small>References only</small></button>
                 </div>
               </details>
-              <button class="text-button" id="runAgainBtn" type="button">Run again</button>
+              <button class="tool-button" id="runAgainBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-again" /></svg>Run again</button>
             </div>
           </div>
         </header>
+        <div class="sheet-body">
         <section id="panelDocument" role="tabpanel" aria-labelledby="tabDocument" class="document-layout">
           <nav id="reportToc" class="report-toc" aria-label="Report contents"></nav>
           <div class="document-main">
@@ -251,16 +265,7 @@
         <section id="panelEvidence" role="tabpanel" aria-labelledby="tabEvidence" class="evidence-layout" hidden>
           <div class="evidence-map-column" id="evidenceMap"></div>
           <div>
-            <div class="list-tools">
-              <label for="evidenceFilter">Show</label>
-              <select id="evidenceFilter">
-                <option value="all">All claims</option>
-                <option value="supported">Supported</option>
-                <option value="contested">Contested</option>
-                <option value="unverified">Unverified</option>
-                <option value="stale">Out of date</option>
-              </select>
-            </div>
+            <div id="evidenceFilter" class="legend" role="group" aria-label="Show claims"></div>
             <div id="evidenceList" class="evidence-list"></div>
           </div>
         </section>
@@ -273,6 +278,7 @@
         </section>
         <section id="panelProcess" role="tabpanel" aria-labelledby="tabProcess" hidden></section>
         <section id="panelNotes" role="tabpanel" aria-labelledby="tabNotes" hidden></section>
+        </div>
       </section>
 
       <section id="libraryView" class="view library-view" aria-labelledby="libraryTitle" hidden>
@@ -388,14 +394,14 @@
           <div class="field-pair">
             <div class="field">
               <label for="languageSelect">Report language</label
-              ><select id="languageSelect">
+              ><select id="languageSelect" data-segments>
                 <option value="en">English</option>
                 <option value="id">Bahasa Indonesia</option>
               </select>
             </div>
             <div class="field">
               <label for="citationSelect">Citation style</label
-              ><select id="citationSelect">
+              ><select id="citationSelect" data-segments>
                 <option value="ieee">IEEE</option>
                 <option value="apa">APA</option>
                 <option value="nature">Nature</option>
@@ -421,17 +427,17 @@
           </fieldset>
           <div class="field">
             <label for="sourceLimit">Most sources to collect</label
-            ><select id="sourceLimit">
-              <option value="10">Up to 10 sources</option>
-              <option value="20" selected>Up to 20 sources</option>
-              <option value="30">Up to 30 sources</option>
-              <option value="50">Up to 50 sources</option>
+            ><select id="sourceLimit" data-segments>
+              <option value="10">10</option>
+              <option value="20" selected>20</option>
+              <option value="30">30</option>
+              <option value="50">50</option>
             </select>
           </div>
         </section>
       </div>
       <div class="dialog-footer">
-        <span>To change every new investigation, use Settings.</span><button class="primary-button" data-close="modelDialog">
+        <span>To change every new investigation, use Settings.</span><button class="solid-button" data-close="modelDialog">
           Done
         </button>
       </div>
@@ -523,7 +529,7 @@
               placeholder="http://localhost:11434/v1"
             />
           </div>
-          <button class="primary-button" id="saveProviderBtn" type="button">
+          <button class="solid-button" id="saveProviderBtn" type="button">
             Save & discover models</button
           ><button class="secondary-button" id="useProviderBtn" type="button">
             Choose a model
@@ -598,18 +604,18 @@
             </p>
             <div class="field">
               <label for="appearanceTheme">Color theme</label
-              ><select id="appearanceTheme">
-                <option value="system">Match my device</option>
-                <option value="light">Day chart</option>
-                <option value="dark">Night chart</option>
+              ><select id="appearanceTheme" data-segments>
+                <option value="system">Match device</option>
+                <option value="light">Day</option>
+                <option value="dark">Night</option>
               </select>
             </div>
             <div class="field">
               <label for="readingSize">Report text size</label
-              ><select id="readingSize">
+              ><select id="readingSize" data-segments>
                 <option value="standard">Standard</option>
                 <option value="large">Large</option>
-                <option value="extra">Extra large</option>
+                <option value="extra">Largest</option>
               </select>
             </div>
             <label class="preference-toggle"
@@ -632,7 +638,7 @@
             </div>
             <div class="field">
               <label for="defaultDepth">Research depth</label
-              ><select id="defaultDepth">
+              ><select id="defaultDepth" data-segments>
                 <option value="quick">Quick</option>
                 <option value="standard">Standard</option>
                 <option value="deep">Deep</option>
@@ -640,14 +646,14 @@
             </div>
             <div class="field">
               <label for="defaultLanguage">Report language</label
-              ><select id="defaultLanguage">
+              ><select id="defaultLanguage" data-segments>
                 <option value="en">English</option>
                 <option value="id">Bahasa Indonesia</option>
               </select>
             </div>
             <div class="field">
               <label for="defaultCitation">Citation style</label
-              ><select id="defaultCitation">
+              ><select id="defaultCitation" data-segments>
                 <option value="ieee">IEEE</option>
                 <option value="apa">APA</option>
                 <option value="nature">Nature</option>
@@ -656,11 +662,11 @@
             </div>
             <div class="field">
               <label for="defaultSources">Most sources to collect</label
-              ><select id="defaultSources">
-                <option value="10">Up to 10 sources</option>
-                <option value="20">Up to 20 sources</option>
-                <option value="30">Up to 30 sources</option>
-                <option value="50">Up to 50 sources</option>
+              ><select id="defaultSources" data-segments>
+                <option value="10">10</option>
+                <option value="20">20</option>
+                <option value="30">30</option>
+                <option value="50">50</option>
               </select>
             </div>
           </section>
@@ -679,7 +685,7 @@
       <div class="dialog-footer">
         <span></span><button class="text-button" id="lockWorkspaceBtn" type="button" hidden>
           Lock workspace</button
-        ><button class="primary-button" data-close="settingsDialog">
+        ><button class="solid-button" data-close="settingsDialog">
           Done
         </button>
       </div>

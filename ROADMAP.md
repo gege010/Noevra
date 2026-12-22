@@ -2,7 +2,16 @@
 
 Where the work stands. Update this file with every change that finishes or opens an item.
 
-## Now: 3.0.0
+## Now: 3.1.0
+
+- Every component redrawn as part of a nautical chart: land for navigation, water for the work, depth as a stretch of sea floor, framed evidence maps.
+- Each report in the library carries a small map of its own evidence.
+- Claims can be opened from the report heading, filtered by status with counts, and followed to their passages along a drawn line.
+- Short choices are shown whole as segmented controls. Settings previews the day and night charts.
+
+The main pages were checked between 375 and 1440 pixels wide, in day and night, the new controls by keyboard, and the colour tokens for text contrast of at least 4.5:1. The running view and the plan page were checked with recorded data, not a new run.
+
+## 3.0.0
 
 - A research loop that returns to search for open questions, reads public full text, and has a second reading judge every passage.
 - A plan the person can edit before any search is spent.

@@ -90,8 +90,57 @@
     target?.focus({ preventScroll: true });
     target?.scrollIntoView({ block: "nearest" });
   }
+  /* A short list of fixed choices is shown whole, as one row of radio buttons. */
+  function segments(select) {
+    const group = document.createElement("div");
+    group.className = "segments";
+    group.dataset.for = select.id;
+    group.role = "radiogroup";
+    const fieldLabel = document.querySelector(`label[for="${select.id}"]`);
+    fieldLabel.id ||= select.id + "-label";
+    group.setAttribute("aria-labelledby", fieldLabel.id);
+    const buttons = [...select.options].map((option) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.role = "radio";
+      button.dataset.value = option.value;
+      button.textContent = option.textContent;
+      button.addEventListener("click", () => choose(option.value));
+      return button;
+    });
+    const choose = (value) => {
+      select.value = value;
+      select.dispatchEvent(new Event("change", { bubbles: true }));
+      sync();
+    };
+    const sync = () =>
+      buttons.forEach((button) => {
+        const on = button.dataset.value === select.value;
+        button.setAttribute("aria-checked", String(on));
+        button.tabIndex = on ? 0 : -1;
+      });
+    group.addEventListener("keydown", (event) => {
+      const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+      if (!step) return;
+      event.preventDefault();
+      const at = buttons.indexOf(document.activeElement);
+      const next = buttons[(at + step + buttons.length) % buttons.length];
+      next.focus();
+      choose(next.dataset.value);
+    });
+    fieldLabel.addEventListener("click", (event) => {
+      event.preventDefault();
+      buttons.find((button) => button.tabIndex === 0)?.focus();
+    });
+    group.append(...buttons);
+    select.after(group);
+    select.hidden = true;
+    instances.set(select, { sync });
+    sync();
+  }
   function enhance(select) {
     if (instances.has(select) || !select.id || select.multiple) return;
+    if ("segments" in select.dataset) return segments(select);
     const shell = document.createElement("div");
     shell.className = "select-shell";
     const button = document.createElement("button");
@@ -239,7 +288,7 @@
     init,
     close,
     sync() {
-      instances.forEach(syncOne);
+      instances.forEach((current) => (current.sync ? current.sync() : syncOne(current)));
     },
   };
 })(window);

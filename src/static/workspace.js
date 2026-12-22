@@ -53,7 +53,7 @@
     page.dataset.theme = dark ? "dark" : "light";
     page.dataset.readingSize = preferences.reading;
     page.dataset.reduceMotion = String(preferences.motion);
-    document.querySelector('meta[name="theme-color"]').content = dark ? "#0f2129" : "#f0f5f4";
+    document.querySelector('meta[name="theme-color"]').content = dark ? "#2a2617" : "#f2dfa4";
     $("themeToggle").innerHTML = icons(dark ? "sun" : "moon");
     $("themeToggle").setAttribute("aria-label", `Switch to the ${dark ? "day" : "night"} chart`);
   }

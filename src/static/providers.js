@@ -23,7 +23,7 @@
     $("providerConnections").innerHTML = Object.entries(state.providers)
       .map(
         ([id, info]) =>
-          `<button class="provider-row" data-connect-provider="${esc(id)}"><span><strong>${esc(info.name)}</strong><small>${esc(status(id))}</small><small class="auth-method">${info.oauth?.supported ? "Sign in or API key" : ["ollama", "custom"].includes(id) ? "Your endpoint" : "API key"}</small></span><span class="row-action">Set up</span></button>`,
+          `<button class="provider-row${/^Connected/.test(status(id)) ? " ready" : /^Key/.test(status(id)) ? " keyed" : ""}" data-connect-provider="${esc(id)}"><svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><path d="M11 2L20.5 18H1.5Z"/><circle cx="11" cy="12.7" r="2.2"/></svg><span><strong>${esc(info.name)}</strong><small>${esc(status(id))}</small><small class="auth-method">${info.oauth?.supported ? "Sign in or API key" : ["ollama", "custom"].includes(id) ? "Your endpoint" : "API key"}</small></span><span class="row-action">${/^Connected/.test(status(id)) ? "Manage" : "Set up"}</span></button>`,
       )
       .join("");
   }
