@@ -1,213 +1,182 @@
-"""Report generation service — markdown to PDF."""
+"""Typeset a report as a PDF with the bundled fonts and no external tools."""
 
 from __future__ import annotations
-import base64
+
+from datetime import datetime, timezone
+from pathlib import Path
 import re
 import unicodedata
-from pathlib import Path
-from datetime import datetime
-import structlog
 
-logger = structlog.get_logger()
+from fpdf import FPDF
+from fpdf.fonts import FontFace
+
+FONTS = Path(__file__).resolve().parents[1] / "static" / "fonts"
+INK, MUTED, RULE, PEN = (23, 48, 59), (85, 105, 111), (201, 213, 212), (181, 19, 95)
+
+
+class _Report(FPDF):
+    def footer(self) -> None:
+        self.set_y(-14)
+        self.set_font("Sans", "", 8)
+        self.set_text_color(*MUTED)
+        self.cell(0, 5, f"Noevra research report    {self.page_no()}/{{nb}}", align="C")
 
 
 class ReportService:
-    def markdown_to_html(self, markdown_text: str) -> str:
-        html = markdown_text
-        html = re.sub(r"```(\w*)\n(.*?)```", r"<pre><code>\2</code></pre>", html, flags=re.DOTALL)
-        html = re.sub(r"`([^`]+)`", r"<code>\1</code>", html)
-        html = re.sub(r"^###### (.+)$", r"<h6>\1</h6>", html, flags=re.MULTILINE)
-        html = re.sub(r"^##### (.+)$", r"<h5>\1</h5>", html, flags=re.MULTILINE)
-        html = re.sub(r"^#### (.+)$", r"<h4>\1</h4>", html, flags=re.MULTILINE)
-        html = re.sub(r"^### (.+)$", r"<h3>\1</h3>", html, flags=re.MULTILINE)
-        html = re.sub(r"^## (.+)$", r"<h2>\1</h2>", html, flags=re.MULTILINE)
-        html = re.sub(r"^# (.+)$", r"<h1>\1</h1>", html, flags=re.MULTILINE)
-        html = re.sub(r"\*\*\*([^*]+)\*\*\*", r"<strong><em>\1</em></strong>", html)
-        html = re.sub(r"\*\*([^*]+)\*\*", r"<strong>\1</strong>", html)
-        html = re.sub(r"\*([^*]+)\*", r"<em>\1</em>", html)
-        html = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r'<a href="\2">\1</a>', html)
-        html = re.sub(r"^> (.+)$", r"<blockquote>\1</blockquote>", html, flags=re.MULTILINE)
-        html = re.sub(r"^- (.+)$", r"<li>\1</li>", html, flags=re.MULTILINE)
-        html = re.sub(r"^(\d+)\. (.+)$", r"<li>\2</li>", html, flags=re.MULTILINE)
-        html = re.sub(r"\n\n+", r"</p><p>", html)
-        html = f"<p>{html}</p>"
-        html = html.replace("<p></p>", "").replace("<p><br></p>", "")
-        return html
-
     def markdown_to_pdf(self, markdown_text: str) -> bytes:
-        """Convert markdown to PDF using fpdf2 (pure Python, no GTK needed)."""
-        try:
-            from fpdf import FPDF
-        except Exception as exc:
-            logger.error("fpdf2_import_failed", error=str(exc))
-            raise RuntimeError("PDF generation requires fpdf2: pip install fpdf2") from exc
-
-        def safe_cell(text: str, indent: int = 0) -> None:
-            """Write text safely — width is always guaranteed >= 20."""
-            w = pdf.w - pdf.l_margin - pdf.r_margin - indent
-            if w < 20:
-                w = pdf.w - pdf.l_margin - pdf.r_margin  # fall back to full width
-            if w < 20:
-                return  # skip if still too narrow
-            pdf.set_x(pdf.l_margin + indent)
-            pdf.multi_cell(w, 5, text)
-
-        def safe_line(text: str) -> None:
-            """Single-line cell, no wrap, same safe-width logic."""
-            w = pdf.w - pdf.l_margin - pdf.r_margin
-            if w < 20:
-                return
-            pdf.set_x(pdf.l_margin)
-            pdf.multi_cell(w, 5, text)
-
-        pdf = FPDF()
-        font_dir = Path(__file__).resolve().parents[1] / "static" / "fonts"
-        for style in ("", "B", "I", "BI"):
-            pdf.add_font("Workspace", style, str(font_dir / "Manrope.ttf"))
-        pdf.set_auto_page_break(auto=True, margin=20)
+        pdf = _Report()
+        for style, weight in (("", 400), ("B", 650)):
+            pdf.add_font(
+                "Serif",
+                style,
+                FONTS / "Newsreader.ttf",
+                variations={"wght": weight, "opsz": 12},
+            )
+            pdf.add_font(
+                "Serif",
+                style + "I",
+                FONTS / "Newsreader-Italic.ttf",
+                variations={"wght": weight, "opsz": 12},
+            )
+            pdf.add_font("Sans", style, FONTS / "Manrope.ttf", variations={"wght": weight})
+        pdf.set_fallback_fonts(["Sans"], exact_match=False)
+        pdf.set_margins(24, 22, 24)
+        pdf.set_auto_page_break(auto=True, margin=22)
         pdf.add_page()
 
-        # Title
-        pdf.set_font("Workspace", "B", 16)
-        pdf.set_text_color(22, 33, 62)
-        pdf.set_margins(20, 20, 20)
-        # Preserve information even when the bundled typeface lacks a symbol.
-        glyphs = pdf.current_font.cmap
-        for pattern, marker in ((r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+", "^"), (r"[₀₁₂₃₄₅₆₇₈₉₊₋]+", "_")):
-
-            def render_index(match, marker=marker):
-                run = match.group()
-                if all(ord(char) in glyphs for char in run):
-                    return run
-                value = unicodedata.normalize("NFKC", run).replace("−", "-")
-                return f"{marker}({value})"
-
-            markdown_text = re.sub(pattern, render_index, markdown_text)
-        substitutions = {}
-        for char in set(markdown_text):
-            if ord(char) in glyphs or char in "\r\n\t":
+        lines = self._printable(markdown_text, pdf).split("\n")
+        index, first_heading = 0, True
+        while index < len(lines):
+            line = lines[index].strip()
+            index += 1
+            if not line:
                 continue
-            if char.isspace():
-                replacement = " "
-            else:
-                replacement = "[" + unicodedata.name(char, f"U+{ord(char):04X}").lower() + "]"
-            substitutions[ord(char)] = replacement
-        markdown_text = markdown_text.translate(substitutions)
-        first_line = markdown_text.split("\n", 1)[0].lstrip("# ").strip()
-        safe_line(first_line)
-        pdf.ln(4)
-
-        pdf.set_font("Workspace", "", 10)
-        pdf.set_text_color(51, 51, 51)
-
-        in_code = False
-        for raw in markdown_text.split("\n"):
-            line = raw.rstrip()
-
-            # Fenced code blocks
-            if line.startswith("```"):
-                in_code = not in_code
-                if in_code:
-                    pdf.ln(2)
-                continue
-
-            if in_code:
-                pdf.set_font("Workspace", "", 9)
-                pdf.set_text_color(80, 80, 80)
-                safe_line(line)
-                pdf.set_font("Workspace", "", 10)
-                pdf.set_text_color(51, 51, 51)
-                continue
-
-            # Strip markdown formatting before writing
-            clean = self._strip_inline_md(line)
-
-            # Headings
-            if line.startswith("### "):
-                pdf.ln(3)
-                pdf.set_font("Workspace", "B", 14)
-                pdf.set_text_color(22, 33, 62)
-                safe_line(clean)
-                pdf.ln(2)
-            elif line.startswith("## "):
-                pdf.ln(4)
-                pdf.set_font("Workspace", "B", 16)
-                pdf.set_text_color(22, 33, 62)
-                safe_line(clean)
-                pdf.set_draw_color(200, 200, 200)
-                pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
-                pdf.ln(3)
-            elif line.startswith("# "):
-                pass  # title already rendered
-            elif (
-                line.startswith("####### ")
-                or line.startswith("###### ")
-                or line.startswith("##### ")
-                or line.startswith("#### ")
-            ):
-                pdf.set_font("Workspace", "B", 12)
-                pdf.set_text_color(50, 50, 50)
-                safe_line(clean)
-            # Horizontal rule
-            elif line in ("---", "***", "___"):
-                pdf.ln(2)
-                pdf.set_draw_color(200, 200, 200)
-                pdf.line(pdf.l_margin, pdf.get_y(), pdf.w - pdf.r_margin, pdf.get_y())
-                pdf.ln(2)
-            # List items — indent only, not with multi_cell
-            elif line.startswith("- ") or line.startswith("* ") or re.match(r"^\d+\. ", line):
-                pdf.set_font("Workspace", "", 10)
-                pdf.set_text_color(51, 51, 51)
-                safe_cell(clean, indent=5)
-            # Blockquote
+            heading = re.match(r"^(#{1,6})\s+(.*)", line)
+            if line.startswith("|") and index < len(lines) and self._is_rule(lines[index]):
+                rows = [self._cells(line)]
+                index += 1
+                while index < len(lines) and lines[index].strip().startswith("|"):
+                    rows.append(self._cells(lines[index]))
+                    index += 1
+                self._table(pdf, rows)
+            elif heading:
+                level = 1 if first_heading else max(2, len(heading.group(1)))
+                self._heading(pdf, self._plain(heading.group(2)), level)
+                first_heading = False
             elif line.startswith(">"):
-                pdf.set_font("Workspace", "I", 10)
-                pdf.set_text_color(100, 100, 100)
-                safe_cell(clean.lstrip("> "), indent=5)
-            # Empty / whitespace-only
-            elif not clean.strip():
-                pass
-            # Normal paragraph
+                pdf.set_font("Serif", "I", 10.5)
+                self._block(pdf, line.lstrip("> "), indent=7, color=MUTED)
+            elif re.match(r"^(?:[-*+]|\d+[.)])\s+", line):
+                marker, text = re.match(r"^([-*+]|\d+[.)])\s+(.*)", line).groups()
+                pdf.set_font("Serif", "", 11)
+                pdf.set_text_color(*INK)
+                pdf.set_x(pdf.l_margin + 1)
+                pdf.cell(6, 5.6, "•" if marker in "-*+" else marker)
+                self._block(pdf, text, indent=7, gap=1.2)
+            elif re.fullmatch(r"[-*_]{3,}|```.*", line):
+                pdf.ln(2)
             else:
-                pdf.set_font("Workspace", "", 10)
-                pdf.set_text_color(51, 51, 51)
-                safe_line(clean)
+                pdf.set_font("Serif", "", 11)
+                self._block(pdf, line)
 
-        # Footer
-        pdf.ln(8)
-        pdf.set_font("Workspace", "I", 8)
-        pdf.set_text_color(150, 150, 150)
-        footer_text = f"Generated by Noevra | {datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')}"
-        pdf.cell(0, 5, footer_text, align="C")
-
+        pdf.ln(4)
+        pdf.set_font("Sans", "", 8)
+        pdf.set_text_color(*MUTED)
+        stamp = datetime.now(timezone.utc).strftime("%d %B %Y, %H:%M UTC")
+        pdf.multi_cell(
+            0, 4.5, f"Generated {stamp}. Check the original sources before relying on a finding."
+        )
         return bytes(pdf.output())
 
-    def _strip_inline_md(self, text: str) -> str:
-        """Remove inline Markdown while retaining scientific Unicode characters."""
-        text = re.sub(r"\*\*\*(.+?)\*\*\*", r"\1", text)
-        text = re.sub(r"\*\*(.+?)\*\*", r"\1", text)
-        text = re.sub(r"\*(.+?)\*", r"\1", text)
+    def _heading(self, pdf: FPDF, text: str, level: int) -> None:
+        size, before = {1: (19, 0), 2: (13, 5)}.get(level, (11, 3))
+        # Never leave a heading alone at the foot of a page.
+        if pdf.will_page_break(before + 22):
+            pdf.add_page()
+        pdf.ln(before)
+        pdf.set_font("Sans", "B", size)
+        pdf.set_text_color(*INK)
+        pdf.multi_cell(0, size * 0.48, text, align="L", new_x="LMARGIN", new_y="NEXT")
+        pdf.ln(5 if level == 1 else 2)
+
+    def _block(self, pdf: FPDF, text: str, indent=0, gap=2.6, color=INK) -> None:
+        pdf.set_text_color(*color)
+        pdf.set_x(pdf.l_margin + indent)
+        pdf.multi_cell(
+            pdf.epw - indent,
+            5.6,
+            self._inline(text),
+            align="L",
+            markdown=True,
+            new_x="LMARGIN",
+            new_y="NEXT",
+        )
+        pdf.ln(gap)
+
+    def _table(self, pdf: FPDF, rows: list[list[str]]) -> None:
+        width = max(map(len, rows))
+        pdf.ln(1)
+        pdf.set_font("Sans", "", 8 if width > 4 else 8.5)
+        pdf.set_text_color(*INK)
+        pdf.set_draw_color(*RULE)
+        with pdf.table(
+            borders_layout="HORIZONTAL_LINES",
+            headings_style=FontFace(emphasis="BOLD", color=INK),
+            line_height=4.6,
+            padding=1.2,
+            text_align="LEFT",
+        ) as table:
+            for row in rows:
+                cells = table.row()
+                for value in (row + [""] * width)[:width]:
+                    cells.cell(self._plain(value))
+        pdf.ln(4)
+
+    @staticmethod
+    def _is_rule(line: str) -> bool:
+        return bool(re.fullmatch(r"\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*", line))
+
+    @staticmethod
+    def _cells(line: str) -> list[str]:
+        cells = re.split(r"(?<!\\)\|", line.strip().strip("|"))
+        return [cell.replace("\\|", "|").strip() for cell in cells]
+
+    @staticmethod
+    def _links(text: str) -> str:
+        return re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"\1 (\2)", text)
+
+    def _plain(self, text: str) -> str:
+        text = re.sub(r"(\*{1,3}|`)(\S(?:.*?\S)?)\1", r"\2", self._links(text))
+        return re.sub(r"\\([^\w\s])", r"\1", re.sub(r"<br\s*/?>", "\n", text))
+
+    def _inline(self, text: str) -> str:
+        """Translate Markdown emphasis to fpdf2's dialect, keeping literal characters."""
+        text = re.sub(r"\\([^\w\s])", r"\1", self._links(text))
+        text = re.sub(r"(__|--|~~)", lambda m: "\\" + m.group(), text)
         text = re.sub(r"`([^`]+)`", r"\1", text)
-        text = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", text)
+        return re.sub(r"(?<![*\w])\*(?![*\s])([^*]+?)(?<!\s)\*(?!\*)", r"__\1__", text)
 
-        # Sanitize common Unicode characters unsupported by standard PDF fonts
-        replacements = {
-            "\u2013": "-",  # en-dash
-            "\u2014": "--",  # em-dash
-            "\u2018": "'",  # left single quote
-            "\u2019": "'",  # right single quote
-            "\u201c": '"',  # left double quote
-            "\u201d": '"',  # right double quote
-            "\u2026": "...",  # ellipsis
-            "\u2022": "-",  # bullet
-            "\u00a0": " ",  # non-breaking space
+    @staticmethod
+    def _printable(text: str, pdf: FPDF) -> str:
+        """Spell out symbols neither typeface can draw instead of dropping them."""
+        glyphs = set()
+        for font in pdf.fonts.values():
+            glyphs |= set(getattr(font, "cmap", {}))
+
+        def script(match: re.Match, marker: str) -> str:
+            run = match.group()
+            if all(ord(char) in glyphs for char in run):
+                return run
+            return f"{marker}({unicodedata.normalize('NFKC', run).replace('−', '-')})"
+
+        text = re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻]+", lambda m: script(m, "^"), text)
+        text = re.sub(r"[₀₁₂₃₄₅₆₇₈₉₊₋]+", lambda m: script(m, "_"), text)
+        text = text.translate({0x2011: "-", 0x2010: "-", 0x00AD: None, 0x200B: None})
+        missing = {
+            ord(char): " "
+            if char.isspace()
+            else "[" + unicodedata.name(char, f"U+{ord(char):04X}").lower() + "]"
+            for char in set(text)
+            if ord(char) not in glyphs and char not in "\r\n\t"
         }
-        for unicode_char, ascii_char in replacements.items():
-            text = text.replace(unicode_char, ascii_char)
-
-        # Keep scientific symbols and names intact for the Unicode font.
-        return text
-
-    def markdown_to_base64_pdf(self, markdown_text: str) -> str:
-        pdf_bytes = self.markdown_to_pdf(markdown_text)
-        return base64.b64encode(pdf_bytes).decode("utf-8")
+        return text.translate(missing)

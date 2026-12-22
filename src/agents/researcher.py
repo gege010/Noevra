@@ -1,210 +1,214 @@
-"""Researcher agent node — gathers academic literature and empirical data across scientific repositories."""
+"""Researcher: search from every lane, then open the most promising sources."""
 
 from __future__ import annotations
+
 import asyncio
+from datetime import date
+
 import structlog
+
+from src.agents.calls import ResearchError
 from src.agents.evidence import has_text
+from src.agents.reading import excerpt, read_page, terms
 from src.agents.state import AgentState
-from src.agents.tools import crossref_search, arxiv_search, pubmed_search, tavily_search
+from src.agents.tools import (
+    arxiv_search,
+    crossref_search,
+    openalex_search,
+    pubmed_search,
+    tavily_search,
+)
 
 logger = structlog.get_logger()
 
+PER_SEARCH = {"quick": 4, "standard": 6, "deep": 8}
+PAGES_TO_READ = {"quick": 3, "standard": 6, "deep": 10}
 
-async def researcher_node(state: AgentState) -> dict:
-    """Execute research tasks across ArXiv, PubMed, CrossRef, and Web."""
-    plan = state.get("plan", [])
-    existing_sources = list(state.get("sources", []))
-    seen_urls = {s.get("url") for s in existing_sources if s.get("url")}
-    seen_dois = {s.get("doi").casefold() for s in existing_sources if s.get("doi")}
-    seen_titles = {s.get("title", "").lower().strip() for s in existing_sources if s.get("title")}
 
-    new_sources = []
-    engine_stats = {"crossref": 0, "arxiv": 0, "pubmed": 0, "web": 0}
-
-    from datetime import date
-
-    current_date = date.today().isoformat()
-
-    # Targeted search handling:
-    # If the verifier or reviewer identified unverified or contested claims,
-    # generate laser-targeted search queries specifically for those claims.
-    tasks_to_run = [] if state.get("current_iteration", 0) > 0 else list(plan)
-    contested_claims = state.get("contested_claims", [])
-    unverified_claims = state.get("unverified_claims", [])
-    gap_analysis = state.get("gap_analysis")
-
-    if unverified_claims:
-        for u in unverified_claims[:2]:
-            claim_text = u.get("claim", str(u)) if isinstance(u, dict) else str(u)
-            tasks_to_run.insert(
-                0,
-                {
-                    "lane": "primary",
-                    "title": f"Resolve Unverified Claim: {claim_text[:40]}...",
-                    "search_query": f"{state['query']} {claim_text[:60]}",
-                    "target_engine": "crossref",
-                    "rationale": "Directly fetch primary empirical proof for unverified claim",
-                },
-            )
-    elif contested_claims:
-        for c in contested_claims[:2]:
-            conflict_text = c.get("conflict", str(c)) if isinstance(c, dict) else str(c)
-            tasks_to_run.insert(
-                0,
-                {
-                    "lane": "counter",
-                    "title": f"Investigate Methodological Conflict: {conflict_text[:40]}...",
-                    "search_query": f"{state['query']} {conflict_text[:60]} methodology comparison",
-                    "target_engine": "crossref",
-                    "rationale": "Compare contradictory empirical study designs and sample populations",
-                },
-            )
-    elif gap_analysis:
-        tasks_to_run.insert(
-            0,
+def searches_for(state: AgentState) -> list[dict]:
+    """The plan first; afterwards only searches aimed at what is still missing."""
+    if not state.get("current_iteration", 0):
+        return list(state.get("plan", []))
+    if state.get("follow_ups"):
+        return list(state["follow_ups"])
+    gap = state.get("gap_analysis")
+    return (
+        [
             {
                 "lane": "independent",
-                "title": "Address Academic Reviewer Gaps",
-                "search_query": f"{state['query']} {gap_analysis[:80]}",
-                "target_engine": "crossref",
-                "rationale": "Directly address methodological gaps identified during peer review",
-            },
-        )
+                "title": "Gap named by the reviewer",
+                "search_query": " ".join(gap.split()[:12]),
+                "target_engine": "openalex",
+            }
+        ]
+        if gap
+        else []
+    )
 
+
+def readable_url(source: dict) -> str:
+    """The address most likely to hold readable full text."""
+    if source.get("source_type") == "arxiv" and source.get("arxiv_id"):
+        return f"https://arxiv.org/html/{source['arxiv_id']}"
+    if source.get("open_url"):
+        return source["open_url"]
+    return source.get("url", "") if source.get("source_type") == "web" else ""
+
+
+async def read_sources(sources: list[dict], question: str, limit: int) -> int:
+    """Attach question-relevant excerpts from full text; the abstract always stays."""
+    wanted = terms(question)
+    ranked = sorted(
+        (s for s in sources if readable_url(s)),
+        key=lambda s: -len(wanted & terms(f"{s.get('title', '')} {s.get('passage', '')}")),
+    )[:limit]
+    semaphore = asyncio.Semaphore(4)
+
+    async def read(source: dict) -> bool:
+        async with semaphore:
+            text = await read_page(readable_url(source))
+        if len(text) < 1500:
+            return False
+        # The plan's words find the method; the title's words find the result.
+        found = [
+            excerpt(text, wanted, 1200),
+            excerpt(text, wanted | terms("result found effect increase decrease percent"), 1200),
+        ]
+        source["excerpts"] = list(dict.fromkeys(found))
+        source["read"] = "full text"
+        return True
+
+    return sum(await asyncio.gather(*(read(source) for source in ranked)))
+
+
+async def researcher_node(state: AgentState) -> dict:
+    existing = list(state.get("sources", []))
+    seen_urls = {s.get("url") for s in existing if s.get("url")}
+    seen_dois = {s["doi"].casefold() for s in existing if s.get("doi")}
+    seen_titles = {s["title"].casefold().strip() for s in existing if s.get("title")}
     depth = state.get("depth", "standard")
-    per_task_limit = 4 if depth == "quick" else (8 if depth == "deep" else 6)
-
-    source_budget = state.get("sources_limit", 20)
-    semaphore = asyncio.Semaphore(3)
+    per_search = PER_SEARCH.get(depth, 6)
+    limit = state.get("sources_limit", 20)
+    first_round = not state.get("current_iteration", 0)
+    # Keep room to act on what the first round fails to settle.
+    may_return = state.get("max_iterations", 1) > 1 and depth != "quick"
+    budget = round(limit * 0.7) if first_round and may_return and limit >= 10 else limit
 
     engines = {
+        "openalex": openalex_search,
         "crossref": crossref_search,
         "pubmed": pubmed_search,
         "arxiv": arxiv_search,
         "web": tavily_search,
     }
-    requests = {}
+    academic, web = state.get("include_academic", True), state.get("include_web", True)
+    semaphore = asyncio.Semaphore(3)
+    requests: dict[tuple[str, str], asyncio.Task] = {}
 
-    async def fetch(engine, query):
+    async def fetch(engine: str, query: str) -> list[dict]:
         async with semaphore:
             try:
                 return await asyncio.wait_for(
-                    engines[engine](query, max_results=per_task_limit), timeout=25
+                    engines[engine](query, max_results=per_search), timeout=25
                 )
             except Exception as exc:
                 logger.warning("search_failed", engine=engine, error=type(exc).__name__)
                 return []
 
-    async def shared(engine, query):
+    async def shared(engine: str, query: str) -> list[dict]:
         key = (engine, " ".join(query.split()))
         if key not in requests:
             requests[key] = asyncio.create_task(fetch(*key))
         return await requests[key]
 
-    async def retrieve(task):
+    async def retrieve(task: dict) -> tuple[dict, list[dict]]:
         query = task.get("search_query") or state["query"]
-        engine = task.get("target_engine", "crossref")
-        academic = state.get("include_academic", True)
-        web = state.get("include_web", True)
+        engine = task.get("target_engine", "openalex")
         if not academic:
             engine = "web"
         elif engine not in engines or (engine == "web" and not web):
-            engine = "crossref"
+            engine = "openalex"
         results = await shared(engine, query) if academic or web else []
         if not results and academic and engine != "crossref":
             results = await shared("crossref", query)
         return task, results
 
+    tasks = searches_for(state)[:12]
     batches = (
-        await asyncio.gather(*(retrieve(task) for task in tasks_to_run[:12]))
-        if len(existing_sources) < source_budget
-        else []
+        await asyncio.gather(*(retrieve(task) for task in tasks)) if len(existing) < budget else []
     )
-    # Round-robin across search vectors prevents the first engine/lane from
-    # consuming the entire source budget before counter-evidence is considered.
-    interleaved = []
-    for index in range(per_task_limit):
-        for task, results in batches:
-            if index < len(results):
-                interleaved.append((task, results[index]))
-    # Stable partition preserves lane order within each evidence class.
-    interleaved.sort(key=lambda pair: not has_text(pair[1]))
-    for task, result in interleaved:
-        lane = task.get("lane", "primary")
-        results = [result]
-        # Deduplicate, format with immutable ID, and record exact passage
-        for r in results:
-            if len(existing_sources) + len(new_sources) >= source_budget:
-                break
-            url = r.get("url", "")
-            doi = (r.get("doi") or "").casefold()
-            title = r.get("title", "").lower().strip()
+    # Take one result from each search in turn, so no lane can spend the whole budget.
+    ranked = [
+        (task, results[index])
+        for index in range(per_search)
+        for task, results in batches
+        if index < len(results)
+    ]
 
-            if (
-                (url and url in seen_urls)
-                or (doi and doi in seen_dois)
-                or (title and title in seen_titles)
-            ):
-                continue
+    def usefulness(pair: tuple[dict, dict]) -> tuple[bool, bool]:
+        task, source = pair
+        text = f"{source.get('title', '')} {source.get('snippet', '')}"
+        return not has_text(source), not terms(task.get("search_query", "")) & terms(text)
 
-            if url:
-                seen_urls.add(url)
-            if doi:
-                seen_dois.add(doi)
-            if title:
-                seen_titles.add(title)
-
-            # Assign immutable Source ID (S-01, S-02, ...)
-            source_id = f"S-{len(existing_sources) + len(new_sources) + 1:02d}"
-            r["source_id"] = source_id
-            r["accessed_at"] = current_date
-            r["lane"] = lane
-            # Ensure exact passage is present
-            if not r.get("passage"):
-                r["passage"] = r.get("snippet", "")[:800]
-
-            new_sources.append(r)
-            stype = r.get("source_type", "web")
-            if stype in engine_stats:
-                engine_stats[stype] += 1
-            else:
-                engine_stats["web"] += 1
-
-    all_sources = existing_sources + new_sources
-    if not all_sources:
-        raise RuntimeError(
-            "No usable sources were retrieved. Revise the question or source settings."
-        )
-    logger.info(
-        "researcher_completed",
-        job_id=state.get("job_id"),
-        new_sources=len(new_sources),
-        total_sources=len(all_sources),
-        stats=engine_stats,
-    )
-
-    step_log = {
-        "node": "researcher",
-        "title": "Empirical & Academic Evidence Retrieved",
-        "detail": f"Gathered {len(all_sources)} retrieved sources across functional search lanes.",
-        "stats": engine_stats,
-        "search_calls": len(requests),
-        "sample_sources": [
+    ranked.sort(key=usefulness)
+    today, added = date.today().isoformat(), []
+    for task, result in ranked:
+        if len(existing) + len(added) >= budget:
+            break
+        url, doi = result.get("url", ""), (result.get("doi") or "").casefold()
+        title = result.get("title", "").casefold().strip()
+        if url in seen_urls or (doi and doi in seen_dois) or (title and title in seen_titles):
+            continue
+        seen_urls.add(url)
+        seen_dois.add(doi)
+        seen_titles.add(title)
+        added.append(
             {
-                "id": s.get("source_id"),
-                "title": s.get("title"),
-                "lane": s.get("lane"),
-                "doi": s.get("doi"),
-                "authors": s.get("authors", [])[:2],
-                "year": s.get("published_date"),
+                **result,
+                "source_id": f"S-{len(existing) + len(added) + 1:02d}",
+                "accessed_at": today,
+                "lane": task.get("lane", "primary"),
+                "passage": result.get("passage") or result.get("snippet", ""),
             }
-            for s in all_sources[:5]
-        ],
-    }
-
+        )
+    sources = existing + added
+    if not sources:
+        raise ResearchError(
+            "No usable sources were retrieved. Reword the question, or allow more source types."
+        )
+    opened = await read_sources(
+        added,
+        f"{state['query']} {' '.join(task.get('search_query', '') for task in tasks)}",
+        PAGES_TO_READ.get(depth, 6),
+    )
+    round_number = state.get("current_iteration", 0) + 1
+    logger.info(
+        "researcher_completed", job_id=state.get("job_id"), new=len(added), total=len(sources)
+    )
     return {
-        "sources": all_sources,
+        "sources": sources,
+        "follow_ups": [],
         "status": "verifying",
-        "step_logs": state.get("step_logs", []) + [step_log],
-        "current_iteration": state.get("current_iteration", 0) + 1,
+        "current_iteration": round_number,
+        "step_logs": state.get("step_logs", [])
+        + [
+            {
+                "node": "researcher",
+                "title": "Gathered sources" if first_round else "Searched again for what was open",
+                "detail": f"{len(added)} new sources from {len(requests)} searches; {opened} opened in full text.",
+                "round": round_number,
+                "search_calls": len(requests),
+                "vectors": [] if first_round else tasks,
+                "sources": [
+                    {
+                        "source_id": s["source_id"],
+                        "title": s.get("title", ""),
+                        "lane": s.get("lane", "primary"),
+                        "source_type": s.get("source_type", "web"),
+                        "read": s.get("read", "excerpt"),
+                    }
+                    for s in added
+                ],
+            }
+        ],
     }

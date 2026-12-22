@@ -235,7 +235,7 @@
       .querySelectorAll("dialog")
       .forEach((d) => d.addEventListener("close", () => close()));
   }
-  root.ScholarControls = {
+  root.NoevraControls = {
     init,
     close,
     sync() {

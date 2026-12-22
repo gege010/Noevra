@@ -9,6 +9,7 @@ class AgentState(TypedDict):
 
     # Core inputs & Model Configuration
     query: str
+    guidance: str  # what the researcher asked the agents to check, in their words
     provider: str
     model: str
     auth_type: str
@@ -36,7 +37,9 @@ class AgentState(TypedDict):
         dict[str, Any]
     ]  # evidence ledger: claim_id, claim, status, evidence passages, open_questions
     verification_report: dict[str, Any]  # fact-checking verdicts & credibility scoring
-    draft: str  # publication-grade academic monograph
+    coverage: list[dict[str, Any]]  # each planned question: supported, contested or open
+    follow_ups: list[dict[str, Any]]  # searches chosen after reading what is missing
+    draft: str
     review_score: float
     review_critique: dict[str, Any]
     revision_count: int
@@ -72,10 +75,13 @@ def default_state(
     max_iterations: int = 10,
     sources_limit: int = 20,
     auth_type: str = "api_key",
+    guidance: str = "",
+    plan: dict[str, Any] | None = None,
 ) -> AgentState:
     """Factory for initial agent state."""
     return AgentState(
         query=query,
+        guidance=guidance,
         provider=provider,
         model=model,
         api_key=api_key,
@@ -91,11 +97,13 @@ def default_state(
         sources_limit=sources_limit,
         unverified_claims=[],
         contested_claims=[],
-        contract={},
-        plan=[],
+        contract=(plan or {}).get("contract") or {},
+        plan=(plan or {}).get("vectors") or [],
         sources=[],
         evidence_matrix=[],
         verification_report={},
+        coverage=[],
+        follow_ups=[],
         draft="",
         review_score=0.0,
         review_critique={},

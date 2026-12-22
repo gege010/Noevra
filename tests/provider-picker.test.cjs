@@ -21,7 +21,7 @@ function workspace(requestCatalog) {
     return elements.get(id);
   }
   const state = {provider:'groq', model:'', connections:{groq:{key:'test-key'}}, providers:{groq:{name:'Groq', configured_in_backend:false},openai:{name:'OpenAI', configured_in_backend:false}}};
-  const window = {ScholarControls:{sync(){}},ScholarWorkspace:{openSettings(){}}};
+  const window = {NoevraControls:{sync(){}},NoevraWorkspace:{openSettings(){}}};
   vm.runInNewContext(source, {window,state,$,esc:s=>String(s),shortModel:s=>s,notify(){},openDialog(){},location:{protocol:'http:',hostname:'127.0.0.1'},request:(url,options)=>url.includes('capabilities')?Promise.resolve({}):requestCatalog(url, options)});
   window.NoevraProviders.init();
   return {api:window.NoevraProviders,state,$};

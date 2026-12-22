@@ -37,3 +37,19 @@ def test_research_endpoint_accepts_valid_query():
         data = response.json()
         assert "job_id" in data
         assert data["status"] == "queued"
+
+
+def test_plan_endpoint_returns_an_editable_plan_or_a_safe_reason():
+    from src.agents.calls import ResearchError
+
+    body = {"query": "Do parks improve sleep?", "api_key": "test-key", "guidance": "Trials only"}
+    plan = {"contract": {"must_resolve": ["a"]}, "plan": [{"lane": "primary"}]}
+    with patch("src.api.v1.research.planner_node", new=AsyncMock(return_value=plan)) as node:
+        response = client.post("/api/v1/research/plan", json=body)
+    assert response.json() == {"contract": plan["contract"], "vectors": plan["plan"]}
+    assert node.await_args.args[0]["guidance"] == "Trials only"
+    failing = AsyncMock(side_effect=ResearchError("Usage limit reached."))
+    with patch("src.api.v1.research.planner_node", new=failing):
+        response = client.post("/api/v1/research/plan", json=body)
+    assert response.status_code == 502 and response.json()["detail"] == "Usage limit reached."
+    assert client.post("/api/v1/research/plan", json={"query": "No connection"}).status_code == 422

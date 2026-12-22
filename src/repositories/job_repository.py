@@ -3,7 +3,7 @@
 from __future__ import annotations
 from datetime import datetime
 from typing import Sequence, Any
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.db.models import ResearchJob
 
@@ -56,6 +56,34 @@ class JobRepository:
         )
         await self._db.commit()
 
+    async def update_progress(
+        self, job_id: str, status: str | None, step_logs: list[dict] | None
+    ) -> None:
+        """Save finished steps, so a reopened page shows the run and not a blank."""
+        values: dict[str, Any] = {}
+        if status:
+            values["status"] = status
+        if step_logs:
+            values["step_logs_json"] = step_logs
+        if not values:
+            return
+        await self._db.execute(
+            update(ResearchJob)
+            .where(ResearchJob.id == job_id, ResearchJob.status.not_in(["done", "failed"]))
+            .values(**values)
+        )
+        await self._db.commit()
+
+    async def delete(self, job_id: str) -> bool:
+        """Remove a finished investigation. A running one must be cancelled first."""
+        result = await self._db.execute(
+            delete(ResearchJob).where(
+                ResearchJob.id == job_id, ResearchJob.status.in_(["done", "failed"])
+            )
+        )
+        await self._db.commit()
+        return bool(result.rowcount)
+
     async def update_result(
         self,
         job_id: str,
@@ -98,8 +126,8 @@ class JobRepository:
     async def update_error(self, job_id: str, error_message: str) -> None:
         await self._db.execute(
             update(ResearchJob)
-            .where(ResearchJob.id == job_id)
-            .values(status="failed", error=error_message)
+            .where(ResearchJob.id == job_id, ResearchJob.status.not_in(["done", "failed"]))
+            .values(status="failed", error=error_message, completed_at=datetime.utcnow())
         )
         await self._db.commit()
 

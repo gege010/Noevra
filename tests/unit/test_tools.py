@@ -2,22 +2,7 @@
 
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
-from src.agents.tools import _sanitize_html, tavily_search, arxiv_search, web_fetch
-
-
-def test_sanitize_html():
-    raw = "<script>alert('x')</script><p>Hello <b>World</b></p>"
-    result = _sanitize_html(raw)
-    assert "alert" not in result
-    assert "Hello" in result
-    assert "World" in result
-    assert "<" not in result
-
-
-def test_sanitize_html_truncation():
-    long_text = "<p>" + "x" * 20_000 + "</p>"
-    result = _sanitize_html(long_text)
-    assert len(result) <= 10_000
+from src.agents.tools import tavily_search, arxiv_search
 
 
 @pytest.mark.asyncio
@@ -51,35 +36,6 @@ async def test_tavily_search_success():
             assert len(result) == 1
             assert result[0]["title"] == "Test Paper"
             assert result[0]["source_type"] == "web"
-
-
-@pytest.mark.asyncio
-async def test_web_fetch_html():
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": "text/html"}
-    mock_response.text = "<html><body><p>Hello World</p></body></html>"
-    with patch("httpx.AsyncClient") as mock_client:
-        mock_instance = AsyncMock()
-        mock_instance.__aenter__.return_value.get.return_value = mock_response
-        mock_client.return_value = mock_instance
-        result = await web_fetch("https://example.com")
-        assert "<" not in result
-        assert "Hello" in result
-        assert "World" in result
-
-
-@pytest.mark.asyncio
-async def test_web_fetch_non_html():
-    mock_response = MagicMock()
-    mock_response.status_code = 200
-    mock_response.headers = {"content-type": "application/pdf"}
-    with patch("httpx.AsyncClient") as mock_client:
-        mock_instance = AsyncMock()
-        mock_instance.__aenter__.return_value.get.return_value = mock_response
-        mock_client.return_value = mock_instance
-        result = await web_fetch("https://example.com/file.pdf")
-        assert result == ""
 
 
 @pytest.mark.asyncio
@@ -121,7 +77,7 @@ async def test_arxiv_search_parses_atom():
         results = await arxiv_search("RAG & adaptation+alignment")
         assert (
             mock_instance.__aenter__.return_value.get.call_args.kwargs["params"]["search_query"]
-            == "all:RAG & adaptation+alignment"
+            == "all:RAG AND all:adaptation AND all:alignment"
         )
         assert len(results) == 1
         assert results[0]["title"] == "Test Paper Title"

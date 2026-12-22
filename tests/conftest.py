@@ -25,6 +25,7 @@ for _name in (
     "DEEPSEEK_API_KEY",
     "OPENROUTER_API_KEY",
     "TAVILY_API_KEY",
+    "OPENALEX_API_KEY",
     "LANGSMITH_API_KEY",
     "GOOGLE_OAUTH_CLIENT_ID",
     "GOOGLE_OAUTH_CLIENT_SECRET",
@@ -43,6 +44,11 @@ def block_unmocked_provider_network(monkeypatch):
     def blocked_sync(*_args, **_kwargs):
         raise AssertionError("Tests must mock provider HTTP traffic")
 
+    async def no_lookup(_host):
+        return False
+
+    # Pages found by a search are never opened, not even as a DNS lookup.
+    monkeypatch.setattr("src.agents.reading.resolve_public", no_lookup)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", blocked)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", blocked_sync)
     # New SDKs may use httpx2 while the application uses httpx.

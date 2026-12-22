@@ -31,6 +31,7 @@ def create_llm(
     temperature: float = 0.1,
     streaming: bool = False,
     auth_type: str = "api_key",
+    max_tokens: int | None = None,
 ) -> BaseChatModel:
     """Instantiate a chat model based on user selection or defaults."""
     provider = (provider or settings.default_provider or "groq").lower().strip()
@@ -57,12 +58,10 @@ def create_llm(
         return ChatGroq(
             api_key=key,
             model=model_name,
-            # Reserve completion space for both reasoning and the research report.
-            **(
-                {"max_tokens": 16384, "reasoning_effort": "low"}
-                if model_name.startswith("openai/gpt-oss-")
-                else {}
-            ),
+            # Groq meters output per minute, so each stage states what it needs. Other
+            # providers keep their own defaults: a cap there would starve reasoning.
+            max_tokens=max_tokens or 16384,
+            **({"reasoning_effort": "low"} if model_name.startswith("openai/gpt-oss-") else {}),
             temperature=temperature,
             streaming=streaming,
         )

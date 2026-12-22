@@ -46,6 +46,8 @@ class Settings(BaseSettings):
     # Search & Retrieval
     tavily_api_key: str = Field(default="", alias="TAVILY_API_KEY", repr=False)
 
+    openalex_api_key: str = Field(default="", alias="OPENALEX_API_KEY", repr=False)
+
     # Observability
     langsmith_api_key: str = Field(default="", alias="LANGSMITH_API_KEY", repr=False)
     langsmith_tracing: bool = Field(default=False, alias="LANGSMITH_TRACING")

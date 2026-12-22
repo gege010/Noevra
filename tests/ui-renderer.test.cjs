@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { renderMarkdown, safeUrl } = require("../src/static/app.js");
+const { renderMarkdown, safeUrl } = require("../src/static/markdown.js");
 
 test("untrusted HTML stays text and executable links cannot become anchors", () => {
   const { html } = renderMarkdown(

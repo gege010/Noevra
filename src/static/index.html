@@ -1,45 +1,31 @@
 <!doctype html>
-<html lang="en" data-theme="dark">
+<html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
-    <meta name="theme-color" content="#17191b" />
+    <meta name="theme-color" content="#f0f5f4" />
     <meta
       name="description"
-      content="A considered space for deep research. Explore questions, inspect evidence, and build source-grounded reports with your choice of AI model."
+      content="Ask a research question and see which claims hold up, with the exact passages for and against each one."
     />
-    <title>Noevra — A space for deeper research</title>
-    <link
-      rel="preload"
-      href="/static/fonts/Manrope.ttf"
-      as="font"
-      type="font/ttf"
-      crossorigin
-    />
-    <link
-      rel="preload"
-      href="/static/fonts/Newsreader.ttf"
-      as="font"
-      type="font/ttf"
-      crossorigin
-    />
-    <script src="/static/appearance.js?v=20261105c"></script>
-    <link rel="stylesheet" href="/static/app.css?v=20261105c" />
-    <link rel="stylesheet" href="/static/atlas.css?v=7" />
+    <title>Noevra</title>
+    <link rel="icon" href="/static/mark.svg" type="image/svg+xml" />
+    <link rel="preload" href="/static/fonts/SourceSans3.woff2" as="font" type="font/woff2" crossorigin />
+    <script src="/static/appearance.js?v=3.0.0"></script>
+    <link rel="stylesheet" href="/static/app.css?v=3.0.0" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
     <script src="/static/vendor/markdown-it/markdown-it.min.js" defer></script>
     <script src="/static/vendor/katex/katex.min.js" defer></script>
-    <script
-      src="/static/vendor/katex/contrib/auto-render.min.js"
-      defer
-    ></script>
-    <script src="/static/controls.js" defer></script>
-    <script src="/static/ascii-backdrop.js" defer></script>
-    <script src="/static/oauth.js" defer></script>
-    <script src="/static/app.js?v=20261222b" defer></script>
-    <script src="/static/workspace.js?v=20261105c" defer></script>
-    <script src="/static/providers.js" defer></script>
+    <script src="/static/vendor/katex/contrib/auto-render.min.js" defer></script>
+    <script src="/static/markdown.js?v=3.0.0" defer></script>
+    <script src="/static/evidence-map.js?v=3.0.0" defer></script>
+    <script src="/static/controls.js?v=3.0.0" defer></script>
+    <script src="/static/oauth.js?v=3.0.0" defer></script>
+    <script src="/static/app.js?v=3.0.0" defer></script>
+    <script src="/static/report.js?v=3.0.0" defer></script>
+    <script src="/static/workspace.js?v=3.0.0" defer></script>
+    <script src="/static/providers.js?v=3.0.0" defer></script>
   </head>
   <body>
     <svg
@@ -48,10 +34,6 @@
       aria-hidden="true"
     >
       <defs>
-        <symbol id="i-panel" viewBox="0 0 24 24">
-          <rect x="3" y="4" width="18" height="16" rx="2" />
-          <path d="M9 4v16m6-11-3 3 3 3" />
-        </symbol>
         <symbol id="i-plus" viewBox="0 0 24 24">
           <path d="M12 5v14M5 12h14" />
         </symbol>
@@ -66,9 +48,6 @@
         </symbol>
         <symbol id="i-arrow" viewBox="0 0 24 24">
           <path d="M5 12h14m-6-6 6 6-6 6" />
-        </symbol>
-        <symbol id="i-up" viewBox="0 0 24 24">
-          <path d="M12 19V5m-6 6 6-6 6 6" />
         </symbol>
         <symbol id="i-sliders" viewBox="0 0 24 24">
           <path d="M4 7h6m4 0h6M4 17h10m4 0h2" />
@@ -99,9 +78,6 @@
             d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1 1m12 12 1 1M5 19l1-1M18 6l1-1"
           />
         </symbol>
-        <symbol id="i-menu" viewBox="0 0 24 24">
-          <path d="M4 7h16M4 12h16M4 17h16" />
-        </symbol>
         <symbol id="i-info" viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="9" />
           <path d="M12 11v6m0-10v1" />
@@ -117,512 +93,214 @@
           <circle cx="12" cy="12" r="9" />
           <path d="M12 7v5l3 2" />
         </symbol>
-        <symbol id="i-leaf" viewBox="0 0 24 24">
-          <path d="M20 4C10 2 3 7 5 14s13 5 15-10ZM5 20 16 9" />
+        <symbol id="i-trash" viewBox="0 0 24 24">
+          <path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5" />
         </symbol>
       </defs>
     </svg>
     <a href="#mainContent" class="skip-link">Skip to content</a>
-    <aside class="rail" id="workspaceRail" aria-label="Workspace navigation">
-      <div class="rail-top">
-        <a class="wordmark" href="/" aria-label="Noevra home"
-          ><span class="brand-mark" aria-hidden="true"
-            ><svg viewBox="0 0 32 32">
-              <path d="M5 7h8l3 5 3-5h8v18h-8l-3-5-3 5H5Z" />
-              <path d="M16 12v8M9 12h3m8 0h3M9 20h3m8 0h3" /></svg></span
-          ><span class="brand-name"
-            >Noevra<span class="wordmark-period">.</span></span
-          ></a
-        >
-        <button
-          class="icon-button sidebar-toggle"
-          id="sidebarToggle"
-          aria-label="Minimize sidebar"
-          title="Minimize sidebar"
-          aria-expanded="true"
-          aria-controls="workspaceRail"
-        >
-          <svg class="icon"><use href="#i-panel" /></svg>
-        </button>
-      </div>
-      <button
-        class="new-research"
-        data-action="new"
-        aria-label="New research"
-        title="New research"
-      >
-        <svg class="icon"><use href="#i-plus" /></svg><span>New research</span
-        ><kbd>Ctrl K</kbd>
-      </button>
-      <nav class="primary-nav" aria-label="Workspace navigation">
-        <button
-          class="nav-link active"
-          data-view="home"
-          aria-label="Research"
-          title="Research"
-        >
-          <svg class="icon"><use href="#i-search" /></svg
-          ><span class="nav-label">Research</span></button
-        ><button
-          class="nav-link"
-          data-view="library"
-          aria-label="Library"
-          title="Library"
-        >
-          <svg class="icon"><use href="#i-book" /></svg
-          ><span class="nav-label">Library</span
-          ><span class="nav-count" id="libraryCount"></span>
-        </button>
+    <header class="topbar">
+      <a class="wordmark" href="#/" aria-label="Noevra, ask a question"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path class="brand-side" d="M16 4 3.5 27M3.5 27h25"/><path class="brand-counter" d="M28.5 27 16 4"/><circle cx="16" cy="19.3" r="3.4"/></svg><span>Noevra</span></a>
+      <nav class="primary-nav" aria-label="Main">
+        <a href="#/" data-nav="home">Ask</a>
+        <a href="#/library" data-nav="library">Library<span id="libraryCount"></span></a>
       </nav>
-      <div class="rail-recents">
-        <div class="rail-section-heading">
-          <span>Recent research</span
-          ><button
-            class="icon-button small"
-            data-action="refresh"
-            aria-label="Refresh research history"
-          >
-            <svg class="icon"><use href="#i-clock" /></svg>
-          </button>
-        </div>
-        <div id="recentList" class="recent-list">
-          <p class="rail-empty">Loading your workspace…</p>
-        </div>
-      </div>
-      <div class="rail-bottom">
-        <button
-          class="connection-button"
-          data-action="settings"
-          aria-label="Workspace settings"
-          title="Workspace settings"
-        >
-          <span class="settings-symbol"
-            ><svg class="icon"><use href="#i-sliders" /></svg
-          ></span>
-          <span class="settings-copy"
-            ><strong>Workspace settings</strong
-            ><small>Appearance, defaults & connections</small></span
-          >
+      <div class="topbar-actions">
+        <button class="icon-button" id="themeToggle" type="button" aria-label="Switch theme"></button>
+        <button class="icon-button" data-action="settings" type="button" aria-label="Settings">
+          <svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg>
         </button>
       </div>
-    </aside>
-    <div class="app-main">
-      <header class="topbar">
-        <div class="breadcrumbs">
-          <button
-            class="icon-button mobile-menu"
-            id="mobileMenuBtn"
-            aria-label="Open navigation"
-          >
-            <svg class="icon"><use href="#i-menu" /></svg></button
-          ><span>Workspace</span><span class="breadcrumb-divider">/</span
-          ><strong id="pageLabel">New research</strong>
-        </div>
-        <div class="topbar-actions">
-          <button class="text-button connections-shortcut" data-action="connections" aria-label="Connections" title="Connections">
-            <svg class="icon"><use href="#i-sliders" /></svg><span>Connections</span>
-          </button>
-          <button
-            class="text-button help-button"
-            id="howItWorksBtn"
-            aria-label="How research works"
-          >
-            <svg class="icon"><use href="#i-info" /></svg
-            ><span>How it works</span></button
-          ><span class="utility-divider"></span
-          ><button
-            class="icon-button"
-            id="themeToggle"
-            aria-label="Switch to dark theme"
-          >
-            <svg class="icon"><use href="#i-moon" /></svg>
-          </button>
-        </div>
-      </header>
-      <main id="mainContent" tabindex="-1">
-        <section id="homeView" class="view home-view">
-          <div class="ascii-backdrop" aria-hidden="true"><img src="/static/evidence-orbit.svg?v=1" alt="" width="532" height="372" /></div>
-          <div class="question-workspace">
-            <div class="atlas-field">
-              <div class="home-intro">
-                <span class="edition-label">Research desk</span>
-                <h1>Follow the <em>evidence.</em></h1>
-                <svg class="trace" viewBox="0 0 380 168" aria-hidden="true" fill="none" stroke="currentColor"><path d="M0 120 C104 120 116 -93 216 52 S318 151 380 76"/><path d="M0 117 C104 117 116 -82 216 55 S318 145 380 74"/><path d="M0 114 C104 114 116 -71 216 58 S318 139 380 72"/><path d="M0 111 C104 111 116 -60 216 61 S318 133 380 70"/><path d="M0 108 C104 108 116 -49 216 64 S318 127 380 68"/><path d="M0 105 C104 105 116 -38 216 67 S318 121 380 66"/><path d="M0 102 C104 102 116 -27 216 70 S318 115 380 64"/><path d="M0 99 C104 99 116 -16 216 73 S318 109 380 62"/><path d="M0 96 C104 96 116 -5 216 76 S318 103 380 60"/><path d="M0 93 C104 93 116 6 216 79 S318 97 380 58"/><path d="M0 90 C104 90 116 17 216 82 S318 91 380 56"/><path d="M0 87 C104 87 116 28 216 85 S318 85 380 54"/><path d="M0 84 C104 84 116 39 216 88 S318 79 380 52"/><path d="M0 81 C104 81 116 50 216 91 S318 73 380 50"/><path d="M0 78 C104 78 116 61 216 94 S318 67 380 48"/><path d="M0 75 C104 75 116 72 216 97 S318 61 380 46"/><path d="M0 72 C104 72 116 83 216 100 S318 55 380 44"/><path d="M0 69 C104 69 116 94 216 103 S318 49 380 42"/><path d="M0 66 C104 66 116 105 216 106 S318 43 380 40"/><path d="M0 63 C104 63 116 116 216 109 S318 37 380 38"/><path d="M0 60 C104 60 116 127 216 112 S318 31 380 36"/><path d="M0 57 C104 57 116 138 216 115 S318 25 380 34"/></svg>
-                <fieldset class="entry-mode">
-                  <legend>Open results in</legend>
-                  <label><input type="radio" name="entry" value="Document" checked>Report</label>
-                  <label><input type="radio" name="entry" value="Evidence">Evidence</label>
-                  <label><input type="radio" name="entry" value="Sources">Sources</label>
-                </fieldset>
-              </div>
-              <form id="researchForm" novalidate>
-                <div class="composer" id="composer">
-                  <label class="composer-label" for="queryInput"
-                    >Your research question</label
-                  ><textarea
-                    id="queryInput"
-                    placeholder="Which findings should the report compare?"
-                    rows="3"
-                    maxlength="1500"
-                    aria-describedby="questionHint formError"
-                  ></textarea>
-                  <label class="desk-plan">Research plan <small>Optional · sent with your question</small>
-<textarea id="deskPlan" rows="2" maxlength="900" placeholder="Which studies, dates or competing explanations should agents check?"></textarea></label>
-<div class="composer-bottom">
-                    <div class="composer-options">
-                      <label class="depth-control"
-                        ><svg class="icon"><use href="#i-search" /></svg
-                        ><select id="depthSelect" aria-label="Research depth">
-                          <option value="quick">Quick brief</option>
-                          <option value="standard" selected>
-                            In-depth research
-                          </option>
-                          <option value="deep">Deep investigation</option></select
-                        ><svg class="icon chevron">
-                          <use href="#i-chevron" /></svg></label
-                      ><button
-                        type="button"
-                        class="model-control"
-                        data-action="model"
-                      >
-                        <span class="model-label">Model</span
-                        ><span id="composerModel">Choose model</span
-                        ><svg class="icon chevron"><use href="#i-chevron" /></svg>
-                      </button>
-                    </div>
-                    <button
-                      type="submit"
-                      class="send-button"
-                      id="startResearchBtn"
-                      aria-label="Start research"
-                    >
-                      <span>Research</span><svg class="icon"><use href="#i-arrow" /></svg>
-                    </button>
-                  </div>
-                </div>
-                <div class="composer-caption">
-                  <span id="questionHint"
-                    >Include a topic, timeframe, or comparison.</span
-                  ><span class="keyboard-hint"
-                    ><kbd>Ctrl</kbd> + <kbd>Enter</kbd> to research</span
-                  >
-                </div>
-                <p class="form-error" id="formError" role="alert" hidden></p>
-                <div class="workspace-setup" id="connectionHint" role="status">
-                  <span id="connectionHintText"
-                    >Connect a model provider to start your first
-                    investigation.</span
-                  ><button
-                    class="text-button"
-                    data-action="connections"
-                    id="connectWorkspaceBtn"
-                    type="button"
-                  >
-                    Connect a provider<svg class="icon">
-                      <use href="#i-arrow" />
-                    </svg>
-                  </button>
-                </div>
-              </form>
-            </div>
-            <section class="starting-points" aria-labelledby="startingTitle">
-              <div class="section-heading">
-                <h2 id="startingTitle">Example questions</h2>
-                <span>Choose a question to edit</span>
-              </div>
-              <div class="suggestion-list">
-                <button
-                  class="suggestion"
-                  data-query="How do retrieval-augmented generation and fine-tuning compare for domain-specific language models?"
-                  data-domain="cs_ai"
-                >
-                  <span class="suggestion-category">Technology</span
-                  ><span>When should you use RAG over fine-tuning?</span
-                  ><svg class="icon"><use href="#i-arrow" /></svg>
-                </button>
-                <button
-                  class="suggestion"
-                  data-query="What does the evidence say about the impact of urban green spaces on mental health?"
-                  data-domain="biomedical"
-                >
-                  <span class="suggestion-category">Health & society</span
-                  ><span>Can greener cities change how we feel?</span
-                  ><svg class="icon"><use href="#i-arrow" /></svg>
-                </button>
-                <button
-                  class="suggestion"
-                  data-query="How do carbon pricing policies affect industrial competitiveness, and where do empirical studies disagree?"
-                  data-domain="economics"
-                >
-                  <span class="suggestion-category">Economics</span
-                  ><span>How does carbon pricing affect industry?</span
-                  ><svg class="icon"><use href="#i-arrow" /></svg>
+    </header>
+    <main id="mainContent" tabindex="-1">
+      <section id="homeView" class="view home-view" aria-labelledby="homeTitle">
+        <div class="ask">
+          <h1 id="homeTitle">Ask a question.<br />Find out what holds up.</h1>
+          <form id="researchForm" novalidate>
+            <div class="composer">
+              <label for="queryInput">Your question</label>
+              <textarea
+                id="queryInput"
+                rows="3"
+                maxlength="1500"
+                placeholder="Does remote work make software teams less productive?"
+                aria-describedby="formError"
+              ></textarea>
+              <details class="guidance" id="guidanceBox">
+                <summary>Tell the agents what to check</summary>
+                <label class="visually-hidden" for="deskPlan">What the agents should check</label>
+                <textarea
+                  id="deskPlan"
+                  rows="2"
+                  maxlength="1500"
+                  placeholder="Studies since 2020. Separate self-reported from measured output."
+                ></textarea>
+              </details>
+              <fieldset class="depth" id="depthField">
+                <legend>Depth</legend>
+                <label><input type="radio" name="depth" value="quick" /><span>Quick</span></label>
+                <label><input type="radio" name="depth" value="standard" checked /><span>Standard</span></label>
+                <label><input type="radio" name="depth" value="deep" /><span>Deep</span></label>
+                <p id="depthNote"></p>
+              </fieldset>
+              <div class="composer-actions">
+                <button class="primary-button" id="startResearchBtn" type="submit">Start research</button>
+                <button class="secondary-button" id="draftPlanBtn" type="button">Review the plan first</button>
+                <button class="model-control" type="button" data-action="model">
+                  <span class="visually-hidden">Model:</span><span id="composerModel">Choose model</span
+                  ><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg>
                 </button>
               </div>
-            </section>
-          </div>
-        </section>
-        <section id="runningView" class="view running-view" hidden>
-          <div class="running-header">
-            <span class="live-label"><span></span>Research in progress</span>
-            <h1 id="activeQueryTitle"></h1>
-            <p id="runningMeta"></p>
-            <button class="text-button" id="cancelResearchBtn" type="button">
-              Cancel research
-            </button>
-          </div>
-          <div class="progress-section">
-            <div class="progress-caption">
-              <span id="progressLabel">Preparing your research</span
-              ><span id="progressValue">0%</span>
             </div>
-            <div
-              class="progress-track"
-              role="progressbar"
-              aria-label="Research progress"
-              aria-valuemin="0"
-              aria-valuemax="100"
-              aria-valuenow="0"
-              id="progressTrack"
-            >
-              <div id="progressFill"></div>
-            </div>
-          </div>
-          <ol class="research-stages" id="researchStages">
-            <li data-node="planner">
-              <span class="stage-symbol">1</span>
-              <div>
-                <strong>Shape the question</strong>
-                <p>Define the scope and a focused search plan.</p>
-              </div>
-              <span class="stage-state">Waiting</span>
-            </li>
-            <li data-node="researcher">
-              <span class="stage-symbol">2</span>
-              <div>
-                <strong>Follow the sources</strong>
-                <p>Gather relevant literature and independent perspectives.</p>
-              </div>
-              <span class="stage-state">Waiting</span>
-            </li>
-            <li data-node="verifier">
-              <span class="stage-symbol">3</span>
-              <div>
-                <strong>Examine the evidence</strong>
-                <p>Check passages, competing claims and open questions.</p>
-              </div>
-              <span class="stage-state">Waiting</span>
-            </li>
-            <li data-node="writer">
-              <span class="stage-symbol">4</span>
-              <div>
-                <strong>Connect the findings</strong>
-                <p>Build a report from the evidence collected.</p>
-              </div>
-              <span class="stage-state">Waiting</span>
-            </li>
-            <li data-node="reviewer">
-              <span class="stage-symbol">5</span>
-              <div>
-                <strong>Take a critical look</strong>
-                <p>Review coverage, limitations and citation support.</p>
-              </div>
-              <span class="stage-state">Waiting</span>
-            </li>
-          </ol>
-          <details class="execution-details">
-            <summary>
-              Research activity<span id="activityCount">0 events</span>
-            </summary>
-            <div
-              id="activityLog"
-              class="activity-log"
-              role="log"
-              aria-live="polite"
-            ></div>
-          </details>
-          <div class="running-notice" id="runningNotice">
-            <svg class="icon"><use href="#i-info" /></svg
-            ><span
-              >You can browse your library while this research continues.</span
-            >
-          </div>
-          <button class="secondary-button" id="returnToQuestionBtn" hidden>
-            Return to your question
-          </button>
-        </section>
-        <section id="reportView" class="view report-view" hidden>
-          <div class="report-toolbar">
-            <button class="text-button" data-action="new">
-              <svg class="icon"><use href="#i-plus" /></svg>New research
-            </button>
-            <div class="report-exports">
-              <button class="text-button" id="copyReportBtn">
-                <svg class="icon"><use href="#i-copy" /></svg><span>Copy</span>
+            <p class="form-error" id="formError" role="alert" hidden></p>
+            <div class="connection-hint" id="connectionHint" role="status" hidden>
+              <span id="connectionHintText"></span>
+              <button class="text-button" data-action="connections" id="connectWorkspaceBtn" type="button">
+                Connect a provider
               </button>
+            </div>
+          </form>
+          <div class="starters" aria-labelledby="startersTitle">
+            <h2 id="startersTitle">Or start from one of these</h2>
+            <button type="button" data-domain="cs_ai" data-query="How do retrieval-augmented generation and fine-tuning compare for domain-specific question answering?">
+              When is retrieval better than fine-tuning a language model?
+            </button>
+            <button type="button" data-domain="biomedical" data-query="Does exposure to urban green space improve mental health in adults?">
+              Do greener cities improve mental health?
+            </button>
+            <button type="button" data-domain="economics" data-query="How do carbon prices affect industrial competitiveness, and where do empirical studies disagree?">
+              Does carbon pricing hurt industry?
+            </button>
+          </div>
+        </div>
+        <aside class="home-map" id="homeMap" aria-label="Evidence map"></aside>
+      </section>
+
+      <section id="planView" class="view plan-view" aria-labelledby="planTitle" hidden>
+        <h1 id="planTitle">Check the plan</h1>
+        <p class="plan-question" id="planQuestion"></p>
+        <p id="planScope" class="lead"></p>
+        <form id="planForm">
+          <section aria-labelledby="planQuestionsTitle">
+            <h2 id="planQuestionsTitle">What the report must settle</h2>
+            <ol id="planQuestions" class="plan-questions"></ol>
+            <button class="text-button" id="addQuestionBtn" type="button">Add a sub-question</button>
+          </section>
+          <section aria-labelledby="planSearchesTitle">
+            <h2 id="planSearchesTitle">Where the agents will look</h2>
+            <div id="planLanes" class="plan-lanes"></div>
+          </section>
+          <p class="form-error" id="planError" role="alert" hidden></p>
+          <div class="plan-actions">
+            <button class="primary-button" type="submit" id="startPlanBtn">Start with this plan</button>
+            <a class="secondary-button" href="#/">Back to the question</a>
+          </div>
+        </form>
+      </section>
+
+      <section id="runningView" class="view running-view" aria-labelledby="activeQueryTitle" hidden>
+        <div class="run-main">
+          <h1 id="activeQueryTitle"></h1>
+          <div class="scale" id="researchStages" role="group" aria-label="Research stages"></div>
+          <p class="run-now" id="progressLabel" role="status"></p>
+          <div id="runFailure" class="run-failure" hidden></div>
+          <ol id="activityLog" class="run-log"></ol>
+          <div class="run-actions">
+            <button class="secondary-button" id="cancelResearchBtn" type="button">Cancel</button>
+            <p id="runNote">You can leave this page. The report will be in your library.</p>
+          </div>
+        </div>
+        <aside class="run-map" id="runMap" aria-label="Evidence found so far"></aside>
+      </section>
+
+      <section id="reportView" class="view report-view" aria-labelledby="reportTitle" hidden>
+        <header class="report-heading">
+          <h1 id="reportTitle"></h1>
+          <p id="reportStats" class="lead"></p>
+          <p id="reportWarning" class="report-warning" hidden></p>
+          <div class="report-bar">
+            <div class="report-tabs" role="tablist" aria-label="Report views">
+              <button role="tab" id="tabDocument" data-tab="Document" aria-controls="panelDocument" aria-selected="true">Report</button>
+              <button role="tab" id="tabEvidence" data-tab="Evidence" aria-controls="panelEvidence" aria-selected="false" tabindex="-1">Evidence</button>
+              <button role="tab" id="tabSources" data-tab="Sources" aria-controls="panelSources" aria-selected="false" tabindex="-1">Sources</button>
+              <button role="tab" id="tabProcess" data-tab="Process" aria-controls="panelProcess" aria-selected="false" tabindex="-1">Method</button>
+              <button role="tab" id="tabNotes" data-tab="Notes" aria-controls="panelNotes" aria-selected="false" tabindex="-1">Notes</button>
+            </div>
+            <div class="report-exports">
+              <button class="text-button" id="copyReportBtn" type="button">Copy</button>
               <details class="export-menu">
-                <summary class="secondary-button">
-                  <svg class="icon"><use href="#i-download" /></svg>Export<svg
-                    class="icon chevron"
-                  >
-                    <use href="#i-chevron" />
-                  </svg>
-                </summary>
+                <summary class="text-button">Export<svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg></summary>
                 <div class="export-options">
-                  <button data-export="pdf">PDF document</button
-                  ><button data-export="download">Markdown</button
-                  ><button data-export="bibtex">BibTeX references</button>
+                  <button data-export="pdf" type="button">PDF</button>
+                  <button data-export="download" type="button">Markdown</button>
+                  <button data-export="bibtex" type="button">BibTeX references</button>
                 </div>
               </details>
+              <button class="text-button" id="runAgainBtn" type="button">Run again</button>
             </div>
           </div>
-          <div class="report-heading">
-            <div class="report-meta" id="reportMeta"></div>
-            <h1 id="reportTitle"></h1>
-            <div class="report-stats" id="reportStats"></div>
+        </header>
+        <section id="panelDocument" role="tabpanel" aria-labelledby="tabDocument" class="document-layout">
+          <nav id="reportToc" class="report-toc" aria-label="Report contents"></nav>
+          <div class="document-main">
+            <article id="reportArticle" class="report-article"></article>
+            <section id="openQuestions" class="open-questions" aria-labelledby="openQuestionsTitle" hidden></section>
           </div>
-          <div class="report-tabs" role="tablist" aria-label="Research views">
-            <button
-              role="tab"
-              aria-selected="true"
-              aria-controls="panelDocument"
-              id="tabDocument"
-              data-tab="Document"
-            >
-              Report</button
-            ><button
-              role="tab"
-              aria-selected="false"
-              aria-controls="panelEvidence"
-              id="tabEvidence"
-              data-tab="Evidence"
-              tabindex="-1"
-            >
-              Evidence<span id="evidenceCount"></span></button
-            ><button
-              role="tab"
-              aria-selected="false"
-              aria-controls="panelSources"
-              id="tabSources"
-              data-tab="Sources"
-              tabindex="-1"
-            >
-              Sources<span id="sourceCount"></span></button
-            ><button
-              role="tab"
-              aria-selected="false"
-              aria-controls="panelProcess"
-              id="tabProcess"
-              data-tab="Process"
-              tabindex="-1"
-            >
-              Process
-            </button><button role="tab" aria-selected="false" aria-controls="panelNotes" id="tabNotes" data-tab="Notes" tabindex="-1">Notebook</button>
-          </div>
-          <section hidden id="panelNotes" role="tabpanel" aria-labelledby="tabNotes"></section>
-          <section
-            id="panelDocument"
-            role="tabpanel"
-            aria-labelledby="tabDocument"
-          >
-            <div class="document-layout">
-              <article id="reportArticle" class="report-article"></article>
-              <aside class="document-margin">
-                <div class="margin-sticky">
-                  <h2>In this report</h2>
-                  <nav id="reportToc" aria-label="Report contents"></nav>
-                  <div class="margin-evidence" id="marginEvidence"></div>
-                  <p class="margin-note">
-                    A research draft, not a final authority. Inspect the sources
-                    behind the conclusions.
-                  </p>
-                </div>
-              </aside>
-            </div>
-          </section>
-          <section
-            id="panelEvidence"
-            role="tabpanel"
-            aria-labelledby="tabEvidence"
-            hidden
-          >
-            <div class="panel-heading">
-              <div>
-                <h2>Claims and evidence</h2>
-                <p>Claims, exact passages, and what remains unsettled.</p>
-              </div>
-              <select id="evidenceFilter" aria-label="Filter evidence status">
+          <aside id="inspector" class="inspector" aria-label="Evidence behind the report"></aside>
+        </section>
+        <section id="panelEvidence" role="tabpanel" aria-labelledby="tabEvidence" class="evidence-layout" hidden>
+          <div class="evidence-map-column" id="evidenceMap"></div>
+          <div>
+            <div class="list-tools">
+              <label for="evidenceFilter">Show</label>
+              <select id="evidenceFilter">
                 <option value="all">All claims</option>
                 <option value="supported">Supported</option>
                 <option value="contested">Contested</option>
                 <option value="unverified">Unverified</option>
-                <option value="stale">Stale</option>
+                <option value="stale">Out of date</option>
               </select>
             </div>
             <div id="evidenceList" class="evidence-list"></div>
-          </section>
-          <section
-            id="panelSources"
-            role="tabpanel"
-            aria-labelledby="tabSources"
-            hidden
-          >
-            <div class="panel-heading">
-              <div>
-                <h2>The reading behind the research.</h2>
-                <p>Original sources, kept close to the findings.</p>
-              </div>
-            </div>
-            <label class="search-field"
-              ><svg class="icon"><use href="#i-search" /></svg
-              ><input
-                type="search"
-                id="sourceSearch"
-                placeholder="Search title, author, journal or DOI"
-                aria-label="Search sources"
-            /></label>
-            <div id="sourcesList" class="sources-list"></div>
-          </section>
-          <section
-            id="panelProcess"
-            role="tabpanel"
-            aria-labelledby="tabProcess"
-            hidden
-          >
-            <div class="panel-heading">
-              <div>
-                <h2>A transparent process.</h2>
-                <p>The research brief, review outcome and execution history.</p>
-              </div>
-            </div>
-            <div id="processContent"></div>
-          </section>
-        </section>
-        <section id="libraryView" class="view library-view" hidden>
-          <div class="library-heading">
-            <div>
-              <h1>Your library.</h1>
-              <p>Questions explored. Findings worth returning to.</p>
-            </div>
-            <button class="primary-button" data-action="new">
-              <svg class="icon"><use href="#i-plus" /></svg>New research
-            </button>
           </div>
+        </section>
+        <section id="panelSources" role="tabpanel" aria-labelledby="tabSources" hidden>
           <label class="search-field"
-            ><svg class="icon"><use href="#i-search" /></svg
-            ><input
-              id="librarySearch"
-              type="search"
-              placeholder="Find a research question…"
-              aria-label="Search research library"
+            ><svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+            ><input type="search" id="sourceSearch" placeholder="Title, author, journal or DOI" aria-label="Search sources"
           /></label>
-          <div class="library-list-heading">
-            <span>Research question</span><span>Details</span>
-          </div>
-          <div id="libraryList" class="library-list"></div>
+          <div id="sourcesList" class="sources-list"></div>
         </section>
-      </main>
-    </div>
+        <section id="panelProcess" role="tabpanel" aria-labelledby="tabProcess" hidden></section>
+        <section id="panelNotes" role="tabpanel" aria-labelledby="tabNotes" hidden></section>
+      </section>
+
+      <section id="libraryView" class="view library-view" aria-labelledby="libraryTitle" hidden>
+        <div class="library-heading">
+          <h1 id="libraryTitle">Library</h1>
+          <label class="search-field"
+            ><svg class="icon" aria-hidden="true"><use href="#i-search" /></svg
+            ><input id="librarySearch" type="search" placeholder="Find a question" aria-label="Search the library"
+          /></label>
+        </div>
+        <div id="libraryList" class="library-list"></div>
+      </section>
+    </main>
+    <dialog id="inspectorSheet" class="sheet" aria-label="Source details">
+      <button class="icon-button" data-close="inspectorSheet" type="button" aria-label="Close source details">
+        <svg class="icon" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+      <div id="inspectorSheetBody"></div>
+    </dialog>
+    <dialog id="deleteDialog" class="confirm" aria-labelledby="deleteTitle">
+      <h2 id="deleteTitle">Delete this investigation?</h2>
+      <p id="deleteQuestion"></p>
+      <p>The report, its sources and your notes on it are removed. This cannot be undone.</p>
+      <div class="confirm-actions">
+        <button class="secondary-button" data-close="deleteDialog" type="button">Keep it</button>
+        <button class="danger-button" id="confirmDeleteBtn" type="button">Delete</button>
+      </div>
+    </dialog>
     <dialog
       id="modelDialog"
       class="settings-dialog"
@@ -630,20 +308,20 @@
     >
       <div class="dialog-header">
         <div>
-          <h2 id="modelTitle">Research setup.</h2>
-          <p>Model and sources for this investigation.</p>
+          <h2 id="modelTitle">This investigation</h2>
+          <p>Which model works on it, and where it may look.</p>
         </div>
         <button
           class="icon-button"
           data-close="modelDialog"
-          aria-label="Close research setup"
+          aria-label="Close investigation setup"
         >
           <svg class="icon"><use href="#i-close" /></svg>
         </button>
       </div>
       <div class="settings-body">
         <section class="settings-section">
-          <h3>Choose your research model</h3>
+          <h3>Model</h3>
           <div class="field">
             <label for="providerSelect">Provider</label
             ><select id="providerSelect">
@@ -695,9 +373,9 @@
           </div>
         </section>
         <section class="settings-section">
-          <h3>Research preferences</h3>
+          <h3>Sources and report</h3>
           <div class="field">
-            <label for="domainSelect">Area of interest</label
+            <label for="domainSelect">Field</label
             ><select id="domainSelect">
               <option value="general">Across disciplines</option>
               <option value="cs_ai">Computer science & AI</option>
@@ -726,23 +404,23 @@
             </div>
           </div>
           <fieldset class="collection-fields">
-            <legend>Look for evidence in</legend>
+            <legend>Where to look</legend>
             <label
               ><input type="checkbox" id="includeAcademic" checked /><span
                 >Academic literature<small
-                  >CrossRef, PubMed and arXiv</small
+                  >OpenAlex, PubMed, arXiv and Crossref</small
                 ></span
               ></label
             ><label
               ><input type="checkbox" id="includeWeb" checked /><span
-                >The open web<small
+                >Open web<small
                   >Reports, documentation and other sources</small
                 ></span
               ></label
             >
           </fieldset>
           <div class="field">
-            <label for="sourceLimit">Source budget</label
+            <label for="sourceLimit">Most sources to collect</label
             ><select id="sourceLimit">
               <option value="10">Up to 10 sources</option>
               <option value="20" selected>Up to 20 sources</option>
@@ -753,9 +431,8 @@
         </section>
       </div>
       <div class="dialog-footer">
-        <span>These choices apply to this investigation.</span
-        ><button class="primary-button" data-close="modelDialog">
-          Done<svg class="icon"><use href="#i-check" /></svg>
+        <span>To change every new investigation, use Settings.</span><button class="primary-button" data-close="modelDialog">
+          Done
         </button>
       </div>
     </dialog>
@@ -770,7 +447,7 @@
             Back to all connections
           </button>
           <h2 id="connectionTitle">Provider connection</h2>
-          <p>Credentials and account access.</p>
+          <p>How Noevra reaches this provider.</p>
         </div>
         <button
           class="icon-button"
@@ -807,9 +484,7 @@
               Remove tab credentials
             </button>
             <p id="oauthStatus">
-              Sign in securely using OAuth. Model usage is billed to your
-              OpenRouter credits. This connection lasts until you reload or
-              close this tab.
+              
             </p>
             <a id="providerAuthDocs" target="_blank" rel="noopener noreferrer"
               >Provider authorization guide</a
@@ -863,7 +538,7 @@
       <form id="unlockForm">
         <div class="dialog-header">
           <div>
-            <h2 id="unlockTitle">Your research workspace.</h2>
+            <h2 id="unlockTitle">This workspace is locked</h2>
             <p>Enter the workspace password to continue.</p>
           </div>
         </div>
@@ -890,8 +565,8 @@
     >
       <div class="dialog-header">
         <div>
-          <h2 id="workspaceSettingsTitle">Your workspace.</h2>
-          <p>Small adjustments. A better place to think.</p>
+          <h2 id="workspaceSettingsTitle">Settings</h2>
+          <p>Saved in this browser. Keys never are.</p>
         </div>
         <button
           class="icon-button"
@@ -917,16 +592,16 @@
         </nav>
         <div class="workspace-settings-content">
           <section data-settings-panel="appearance">
-            <h3>A workspace that suits you.</h3>
+            <h3>Appearance</h3>
             <p class="settings-intro">
-              Personalize the interface and the way reports read.
+              How the workspace looks and how reports read.
             </p>
             <div class="field">
               <label for="appearanceTheme">Color theme</label
               ><select id="appearanceTheme">
-                <option value="light">Light</option>
-                <option value="dark">Dark</option>
-                <option value="system">Follow system</option>
+                <option value="system">Match my device</option>
+                <option value="light">Day chart</option>
+                <option value="dark">Night chart</option>
               </select>
             </div>
             <div class="field">
@@ -939,14 +614,6 @@
             </div>
             <label class="preference-toggle"
               ><span
-                ><strong>Compact sidebar</strong
-                ><small
-                  >Keep navigation icons, give content more room.</small
-                ></span
-              ><input type="checkbox" id="compactSidebar" role="switch"
-            /></label>
-            <label class="preference-toggle"
-              ><span
                 ><strong>Reduce motion</strong
                 ><small
                   >Use immediate changes instead of animated transitions.</small
@@ -955,10 +622,9 @@
             /></label>
           </section>
           <section data-settings-panel="defaults" hidden>
-            <h3>Your starting point.</h3>
+            <h3>Defaults</h3>
             <p class="settings-intro">
-              Used for new research. Each investigation can still have its own
-              setup.
+              Every new question starts with these. You can change them per investigation.
             </p>
             <div class="field">
               <label for="defaultProvider">Default provider</label
@@ -967,9 +633,9 @@
             <div class="field">
               <label for="defaultDepth">Research depth</label
               ><select id="defaultDepth">
-                <option value="quick">Quick brief</option>
-                <option value="standard">In-depth research</option>
-                <option value="deep">Deep investigation</option>
+                <option value="quick">Quick</option>
+                <option value="standard">Standard</option>
+                <option value="deep">Deep</option>
               </select>
             </div>
             <div class="field">
@@ -989,7 +655,7 @@
               </select>
             </div>
             <div class="field">
-              <label for="defaultSources">Source budget</label
+              <label for="defaultSources">Most sources to collect</label
               ><select id="defaultSources">
                 <option value="10">Up to 10 sources</option>
                 <option value="20">Up to 20 sources</option>
@@ -999,111 +665,25 @@
             </div>
           </section>
           <section data-settings-panel="connections" hidden>
-            <h3>Connect on your terms.</h3>
+            <h3>Connections</h3>
             <p class="settings-intro">
-              Connect an account once, then choose from its live model catalog
-              in Research setup.
+              Noevra needs one model provider. Connect it, then choose a model.
             </p>
             <div id="providerConnections" class="provider-connections"></div>
             <p class="settings-explanation">
-              Credentials stay in this tab's memory. OAuth availability follows
-              each provider's authorization policy.
+              Keys stay in this tab's memory and are gone when you close it. To keep one, put it in the server's .env file.
             </p>
           </section>
         </div>
       </div>
       <div class="dialog-footer">
-        <span>Saved on this browser. Credentials are excluded.</span
-        ><button class="text-button" id="lockWorkspaceBtn" type="button" hidden>
+        <span></span><button class="text-button" id="lockWorkspaceBtn" type="button" hidden>
           Lock workspace</button
         ><button class="primary-button" data-close="settingsDialog">
-          Close settings<svg class="icon"><use href="#i-check" /></svg>
+          Done
         </button>
       </div>
     </dialog>
-    <dialog id="helpDialog" class="help-dialog" aria-labelledby="helpTitle">
-      <div class="dialog-header">
-        <h2 id="helpTitle">From a question<br />to a clearer picture.</h2>
-        <button
-          class="icon-button"
-          data-close="helpDialog"
-          aria-label="Close research explanation"
-        >
-          <svg class="icon"><use href="#i-close" /></svg>
-        </button>
-      </div>
-      <div class="help-content">
-        <p>
-          Noevra plans a search, gathers sources, checks evidence, writes a
-          report and reviews its coverage.
-        </p>
-        <ol>
-          <li>
-            <strong>Ask a question worth exploring.</strong
-            ><span
-              >Add context, a time period or the trade-offs you want to
-              understand.</span
-            >
-          </li>
-          <li>
-            <strong>Choose the depth you need.</strong
-            ><span
-              >A quick brief for orientation. In-depth research for broader
-              evidence. A deep investigation for gaps and disagreements.</span
-            >
-          </li>
-          <li>
-            <strong>Read beyond the answer.</strong
-            ><span
-              >Inspect the evidence ledger and original sources. Supported means
-              the collected passage backs a claim; it is not a guarantee that a
-              study or conclusion is correct.</span
-            >
-          </li>
-        </ol>
-        <p class="help-note">
-          Research can leave questions unresolved. That uncertainty belongs in
-          the report.
-        </p>
-      </div>
-    </dialog>
-    <dialog
-      id="navigationDialog"
-      class="navigation-dialog"
-      aria-label="Navigation"
-    >
-      <div class="dialog-header">
-        <h2>Noevra.</h2>
-        <button
-          class="icon-button"
-          data-close="navigationDialog"
-          aria-label="Close navigation"
-        >
-          <svg class="icon"><use href="#i-close" /></svg>
-        </button>
-      </div>
-      <button class="nav-link active" data-view="home" aria-current="page">
-        <svg class="icon"><use href="#i-search" /></svg>Research
-      </button>
-      <button class="nav-link" data-action="new">
-        <svg class="icon"><use href="#i-plus" /></svg>New research</button
-      ><button
-        class="nav-link"
-        data-view="library"
-        aria-label="Library"
-        title="Library"
-      >
-        <svg class="icon"><use href="#i-book" /></svg>Research library</button
-      ><button class="nav-link" data-action="settings">
-        <svg class="icon"><use href="#i-sliders" /></svg>Workspace settings
-      </button>
-    </dialog>
-    <div
-      id="notification"
-      class="notification"
-      role="status"
-      aria-live="polite"
-      hidden
-    ></div>
+    <div id="notification" class="notification" role="status" aria-live="polite" hidden></div>
   </body>
 </html>

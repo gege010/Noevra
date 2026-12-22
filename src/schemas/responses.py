@@ -41,6 +41,8 @@ class ResearchStatus(BaseModel):
     status: Literal[
         "queued", "planning", "researching", "verifying", "writing", "reviewing", "done", "failed"
     ]
+    query: str | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
     progress_pct: int = Field(ge=0, le=100)
     current_step: str
     provider: str | None = None
@@ -54,6 +56,7 @@ class ResearchStatus(BaseModel):
 class ReportResponse(BaseModel):
     job_id: str
     query: str | None = None
+    settings: dict[str, Any] = Field(default_factory=dict)
     provider: str | None = None
     model: str | None = None
     depth: str | None = None

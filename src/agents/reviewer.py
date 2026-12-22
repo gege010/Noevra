@@ -1,198 +1,160 @@
-"""Peer Reviewer agent node — acts as an exacting scientific referee evaluating paper rigor."""
+"""Reviewer: check the draft against the ledger and send it back to the right place."""
 
 from __future__ import annotations
+
 import json
+
 import structlog
-from langchain_core.messages import SystemMessage, HumanMessage
+
+from src.agents.calls import ask_json
+from src.agents.contracts import ReviewOutput
 from src.agents.evidence import UNTRUSTED_DATA
-from src.agents.state import AgentState
-from src.agents.contracts import ReviewOutput, json_object
 from src.agents.llm_factory import create_llm
+from src.agents.references import cited_numbers
+from src.agents.state import AgentState
+from src.agents.writer import ledger_view
 from src.config import get_settings
 
 logger = structlog.get_logger()
 
-REVIEWER_SYSTEM = """You are an Academic Journal Referee and Editorial Board Member.
-Your mandate is to critically evaluate submitted research papers using the Research Machine Engineering Rubric:
+REVISIONS = {"quick": 0, "standard": 1, "deep": 2}
+MINIMUM_WORDS = 120
 
-Evaluation Dimensions:
-1. **Support (Weight: 25%):**
-   - Do inline citations `[N]` directly support the claims they follow?
-   - Are there unsupported generalizations or unanchored assertions?
-2. **Coverage (Weight: 20%):**
-   - Did the paper address the Research Contract's must-resolve subquestions and decision context?
-3. **Freshness & Temporal Anchor (Weight: 15%):**
-   - Are time-sensitive claims, latest models, and recent developments anchored to the stated date?
-4. **Contradiction Surfacing (Weight: 15%):**
-   - Did the system identify and analyze divergences between studies rather than averaging them away?
-5. **Calibration & Unknowns (Weight: 15%):**
-   - Did the paper explicitly label what the evidence DOES NOT settle instead of guessing?
-6. **Scholarly Rigor & Tone (Weight: 10%):**
-   - Objective, conservative, didactic tone without sensationalist buzzwords.
+REVIEWER_SYSTEM = """You review a research report before its reader relies on it. You did not write it.
 
-Decision Rules:
-- Score >= 7.5: Pass (Accept with minor or no revisions)
-- Score < 7.5: Request Targeted Revision (Specify exactly which claims remain unverified or contested)"""
+Check, in this order:
+1. Support: does each cited source's passage say what the sentence says? Look for overstated size or certainty, and for a place or population that is not that source's.
+2. Answer: does the opening answer the question that was asked, and does its confidence match the ledger?
+3. Disagreement: are contested claims shown with both sides?
+4. Gaps: does it admit what the evidence does not settle?
+
+Accept with a score of 7.5 or more when a careful reader would not be misled.
+Otherwise ask for a revision and name the exact sentence and what is wrong with it."""
 
 
 async def reviewer_node(state: AgentState) -> dict:
-    """Evaluate draft quality and determine whether revision or finalization is required."""
     draft = state.get("draft", "")
-    contract = state.get("contract", {})
-    evidence_matrix = state.get("evidence_matrix", [])
-    revision_count = state.get("revision_count", 0)
-    max_revisions = min(get_settings().revision_max, max(0, state.get("max_iterations", 3) - 1))
-    budget_exhausted = len(state.get("sources", [])) >= state.get("sources_limit", 20) or state.get(
-        "current_iteration", 0
-    ) >= state.get("max_iterations", 10)
+    logs = state.get("step_logs", [])
+    revisions = state.get("revision_count", 0)
+    allowed_revisions = min(
+        REVISIONS.get(state.get("depth", "standard"), 1),
+        get_settings().revision_max,
+        max(0, state.get("max_iterations", 3) - 1),
+    )
 
-    if state.get("step_logs") and state["step_logs"][-1].get("evidence_only"):
-        critique = {
-            "verdict": "UNAVAILABLE",
-            "weaknesses": ["Evidence only. Human review required."],
-        }
+    def finish(critique: dict, detail: str, score: float = 0.0, **changes) -> dict:
         return {
-            "review_score": 0.0,
+            "review_score": score,
             "review_critique": critique,
             "status": "done",
-            "step_logs": state["step_logs"]
-            + [{"node": "reviewer", "title": "Human review required", "critique": critique}],
-        }
-
-    # If draft is empty or too short
-    if not draft or len(draft.split()) < 200:
-        return {
-            "review_score": 3.0,
-            "review_critique": {
-                "verdict": "REJECT",
-                "feedback": "Draft too brief or missing substantive content.",
-            },
-            "status": "done"
-            if revision_count >= max_revisions or budget_exhausted
-            else "researching",
-            "gap_analysis": "Draft lacked sufficient length and substance. Expand search on core methodology.",
-            "revision_count": revision_count + 1,
-            "step_logs": state.get("step_logs", [])
+            **changes,
+            "step_logs": logs
             + [
                 {
                     "node": "reviewer",
-                    "title": "Draft incomplete",
-                    "critique": {
-                        "verdict": "REJECT",
-                        "overall_score": None,
-                        "weaknesses": ["Draft too brief or missing substantive content."],
-                    },
+                    "title": "Reviewed the draft",
+                    "detail": detail,
+                    "critique": critique,
                 }
             ],
         }
 
-    llm = create_llm(
-        provider=state.get("provider"),
-        model=state.get("model"),
-        api_key=state.get("api_key"),
-        auth_type=state.get("auth_type", "api_key"),
-        base_url=state.get("base_url"),
-        temperature=0.1,
-    )
+    if logs and logs[-1].get("evidence_only"):
+        weakness = "There is no synthesis to review. Read the passages and judge them yourself."
+        return finish({"verdict": "UNAVAILABLE", "weaknesses": [weakness]}, weakness)
 
-    prompt = f"""Review the following draft paper against its Research Contract and Evidence Ledger:
+    if len(draft.split()) < MINIMUM_WORDS:
+        weakness = "The draft is too short to answer the question."
+        critique = {"verdict": "REJECT", "overall_score": None, "weaknesses": [weakness]}
+        if revisions < allowed_revisions:
+            return finish(
+                critique,
+                "Sent back: " + weakness,
+                status="writing",
+                gap_analysis=weakness,
+                revision_count=revisions + 1,
+            )
+        return finish(critique, weakness)
 
---- RESEARCH CONTRACT ---
-{json.dumps(contract, indent=2)}
+    numbers = {s.get("source_id"): i for i, s in enumerate(state.get("sources", []), 1)}
 
---- EVIDENCE LEDGER SUMMARY ({len(evidence_matrix)} items) ---
-{json.dumps([{"claim_id": e.get("claim_id"), "claim": e.get("claim"), "status": e.get("status")} for e in evidence_matrix[:15]], indent=2)}
+    cited = cited_numbers(draft)
 
---- DRAFT PAPER ---
-{draft[:12000]}
---- END OF PAPER ---
+    def prompt(level: int) -> str:
+        ledger = ledger_view(state.get("evidence_matrix", []), numbers, (300, 180, 100)[level])
+        titles = "\n".join(
+            f"[{i}] {s.get('title', '')[:160]}"
+            for i, s in enumerate(state.get("sources", []), 1)
+            if i in cited
+        )
+        return f"""Question: {state["query"]}
+Sub-questions and coverage: {json.dumps(state.get("coverage", []), ensure_ascii=False)}
 
-Return ONLY valid JSON matching this schema:
+Claim ledger with the passages behind each source number:
+{json.dumps(ledger, ensure_ascii=False)}
+
+Titles of the cited sources:
+{titles}
+
+Draft:
+{draft[: (14000, 9000, 6000)[level]]}
+
+Return only this JSON:
 {{
-  "overall_score": 8.5,
+  "overall_score": 0.0,
   "verdict": "ACCEPTED | REVISE",
-  "dimensions": {{
-    "support_score": 8.5,
-    "coverage_score": 8.0,
-    "freshness_score": 9.0,
-    "contradictions_score": 8.5,
-    "calibration_score": 8.0,
-    "rigor_score": 9.0
-  }},
-  "strengths": ["Key strength 1", "Key strength 2"],
-  "weaknesses": ["Key weakness 1"],
-  "actionable_gaps": "Specific prompt instruction for targeted researcher pass if REVISE, or empty string if ACCEPTED",
-  "unverified_claims": ["Specific claims that still lack direct evidence"],
-  "contested_claims": ["Specific conflicts that need deeper comparative analysis"]
+  "strengths": ["specific"],
+  "weaknesses": ["the sentence and what is wrong with it"],
+  "needs": "writing if rewording fixes it, evidence if a new search is needed",
+  "actionable_gaps": "if REVISE: the exact correction, or the 3 to 7 English keywords to search for",
+  "unverified_claims": [],
+  "contested_claims": []
 }}"""
 
-    messages = [
-        SystemMessage(content=REVIEWER_SYSTEM + UNTRUSTED_DATA),
-        HumanMessage(content=prompt),
-    ]
-
-    score = 0.0
-    verdict = "UNAVAILABLE"
-    critique = {}
-    gap_analysis = None
-    targeted_unverified = []
-    targeted_contested = []
-
     try:
-        response = await llm.ainvoke(messages)
-        evaluation = ReviewOutput.model_validate(json_object(response.content))
-        parsed = evaluation.model_dump()
-        score = evaluation.overall_score
-        verdict = evaluation.verdict
-        critique = parsed
-        gap_analysis = evaluation.actionable_gaps if verdict == "REVISE" else None
-        targeted_unverified = evaluation.unverified_claims
-        targeted_contested = evaluation.contested_claims
-    except Exception as e:
-        logger.error("reviewer_evaluation_failed", error_type=type(e).__name__)
-        score = 0.0
-        verdict = "UNAVAILABLE"
-        critique = {
-            "overall_score": None,
-            "verdict": "UNAVAILABLE",
-            "strengths": [],
-            "weaknesses": ["Automated review failed; human review is required."],
-        }
+        review = await ask_json(
+            create_llm,
+            state,
+            REVIEWER_SYSTEM + UNTRUSTED_DATA,
+            prompt,
+            ReviewOutput,
+            max_tokens=2000,
+        )
+    except Exception as exc:
+        logger.error("reviewer_evaluation_failed", error_type=type(exc).__name__)
+        weakness = "The automated review did not complete. Check the citations yourself."
+        return finish(
+            {
+                "verdict": "UNAVAILABLE",
+                "overall_score": None,
+                "strengths": [],
+                "weaknesses": [weakness],
+            },
+            weakness,
+        )
 
-    passed = score >= 7.5 and verdict == "ACCEPTED"
-    stop = passed or verdict == "UNAVAILABLE" or revision_count >= max_revisions or budget_exhausted
-
-    step_log = {
-        "node": "reviewer",
-        "title": "Peer Review Complete",
-        "detail": f"Automated review: {verdict}; score {score}/10."
-        + (
-            " Source or iteration budget reached; unresolved findings remain for human review."
-            if budget_exhausted and not passed
-            else ""
-        ),
-        "score": score,
-        "critique": critique,
-    }
-
+    critique, score = review.model_dump(), review.overall_score
+    passed = score >= 7.5 and review.verdict == "ACCEPTED"
     logger.info("reviewer_decision", job_id=state.get("job_id"), score=score, passed=passed)
-
-    if stop:
-        return {
-            "review_score": score,
-            "review_critique": critique,
-            "status": "done",
-            "step_logs": state.get("step_logs", []) + [step_log],
-        }
-    else:
-        return {
-            "review_score": score,
-            "review_critique": critique,
-            "gap_analysis": gap_analysis
-            or "Targeted investigation required for contested and unverified claims",
-            "unverified_claims": targeted_unverified,
-            "contested_claims": targeted_contested,
-            "revision_count": revision_count + 1,
-            "status": "researching",
-            "step_logs": state.get("step_logs", []) + [step_log],
-        }
+    if passed:
+        return finish(critique, "Accepted. Citations match the ledger's passages.", score)
+    if revisions >= allowed_revisions:
+        return finish(
+            critique,
+            "Finished with reservations. The remaining weaknesses are listed for you.",
+            score,
+        )
+    can_search = len(state.get("sources", [])) < state.get("sources_limit", 20) and state.get(
+        "current_iteration", 0
+    ) < state.get("max_iterations", 10)
+    search = review.needs == "evidence" and can_search
+    return finish(
+        critique,
+        "Sent back to search for missing evidence."
+        if search
+        else "Sent back to correct the wording.",
+        score,
+        status="researching" if search else "writing",
+        gap_analysis=review.actionable_gaps or "; ".join(review.weaknesses)[:600],
+        revision_count=revisions + 1,
+    )
