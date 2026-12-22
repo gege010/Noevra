@@ -2,9 +2,14 @@
 
 [![CI](https://github.com/gege010/Noevra/actions/workflows/ci.yml/badge.svg)](https://github.com/gege010/Noevra/actions/workflows/ci.yml)
 
-Noevra is a local research workspace for turning a question into a cited report. Open a finding to inspect its supporting passages, check the original sources, and see which questions the evidence leaves unresolved. Your investigations stay in a searchable SQLite library.
+Noevra is a local agentic researcher. Ask a question and its agents plan the search, read the sources, look for evidence against their own findings, and go back for whatever is still missing. You get a cited report in which every claim opens the exact passage behind it.
 
-![Noevra research workspace showing the question editor, depth and model selectors, and three example research questions](docs/images/research-workspace.png)
+![A finished investigation: a triangular map links each claim to the sources that support it, next to the claims and their quoted passages](docs/images/evidence-map.jpg)
+
+- **See what holds up.** Each claim is marked supported, contested, unverified or out of date.
+- **Check the passage.** Quotes are matched against the source text, then judged by a separate reading.
+- **Steer the work.** Review and edit the plan before any search runs.
+- **Keep it.** Investigations stay in a searchable library on your computer, with export to PDF, Markdown and BibTeX.
 
 ## Quick start
 
@@ -20,10 +25,11 @@ Open **http://127.0.0.1:8000**. The first launch downloads dependencies into a p
 
 ## Run your first investigation
 
-1. Open **Connections**, select a provider, and discover the models available to your account. You can also use a running Ollama or custom OpenAI-compatible endpoint.
-2. Enter a question or select an editable example. Choose a research depth and model, then select **Research**.
-3. Follow the five stages from planning to review. Open **Evidence** to inspect the passages behind a claim and **Sources** to visit the originals.
-4. Reopen the investigation from **Library**. Export the report as Markdown or PDF, or download its references as BibTeX.
+1. Open **Settings**, then **Connections**. Choose a provider and enter your key. A running Ollama or another OpenAI-compatible endpoint also works.
+2. Type a question and choose a depth. Quick takes about 1 to 2 minutes, standard 2 to 6, deep 5 to 15.
+3. Choose **Start research**, or **Review the plan first** to edit the sub-questions and searches.
+4. Read the report. Choose a citation to see its passage, or open **Evidence** to see how the claims and sources connect.
+5. Find it again in **Library**. **Export** offers PDF, Markdown and BibTeX.
 
 The workspace starts without credentials. Running research requires a model connection and network access for source retrieval. Model and search providers may charge for requests. Even with local inference, enabled source searches reach external services. Check the original sources before relying on a finding.
 
@@ -31,7 +37,7 @@ The workspace starts without credentials. Running research requires a model conn
 
 | Task | Where to start |
 | --- | --- |
-| Connect a hosted model | Choose Groq, OpenAI, Anthropic, Gemini, DeepSeek, or OpenRouter in Connections. The model picker uses the provider's catalog. |
+| Connect a hosted model | Choose Groq, OpenAI, Anthropic, Gemini, DeepSeek, or OpenRouter in **Settings > Connections**. The model picker uses the provider's catalog. |
 | Configure server-side credentials | Copy [.env.example](.env.example) to `.env`, fill the settings you need, and restart. Credentials entered through the browser last only for the current tab session. |
 | Choose where research is saved | Set `NOEVRA_DATA_DIR` and leave `DATABASE_URL` empty to use SQLite there. The local launcher defaults to `data/`. |
 | Back up the library | Stop the server and copy the complete data directory. Each running workspace needs its own database. |
@@ -42,17 +48,14 @@ For OAuth setup, deployment settings, and hosting requirements, read the [deploy
 
 ## Development
 
-FastAPI serves the HTML, CSS, and JavaScript workspace. A LangGraph workflow coordinates the planner, researcher, verifier, writer, and reviewer. See the [architecture](ARCHITECTURE.md) for the job lifecycle and the [interaction contract](UX-CONTRACT.md) for expected browser behavior.
+FastAPI serves a plain HTML, CSS and JavaScript interface with no build step. LangGraph runs the agents. See the [architecture](ARCHITECTURE.md) for the research loop, the [design notes](DESIGN.md) for the interface, and the [roadmap](ROADMAP.md) for what is open.
 
-Run `python run.py --install`, then activate `.venv` with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Install the development dependencies and run the same core checks as CI. The JavaScript tests require Node.js 22.
+Run `python run.py --install`, then activate `.venv` with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Install the development dependencies and run the same checks as CI. The JavaScript tests require Node.js 22.
 
 ```sh
 python -m pip install -r requirements-dev.txt -c constraints.txt
 python -m pip check
-python -m ruff check src tests run.py
-python -m ruff format --check src tests run.py
-python -m pytest tests/unit
-node --test tests/oauth-client.test.cjs tests/provider-picker.test.cjs tests/ui-renderer.test.cjs
+python scripts/check.py
 ```
 
 Automated tests isolate storage and provider traffic. The [CI workflow](.github/workflows/ci.yml) also checks startup, compiles the source, and builds a wheel on Windows and Linux.

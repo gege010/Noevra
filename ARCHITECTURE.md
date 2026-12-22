@@ -4,6 +4,34 @@
 
 The supported product is a local, single-owner research workspace: FastAPI serves both the browser UI and its API, SQLite persists history, and one process owns the cancellable job runtime. This keeps installation small and avoids external infrastructure. A public multi-user service requires a different identity and job-execution design; see DEPLOYMENT.md.
 
+## The research loop
+
+```
+planner -> researcher -> verifier -> second reading -+-> writer -> reviewer -> finished
+               ^                                     |     ^          |
+               +------- questions still open --------+     +- redraft +
+               +------------------- evidence missing -----------------+
+```
+
+| Stage | Module | What it does |
+| --- | --- | --- |
+| Plan | `planner.py` | Splits the question into sub-questions and searches across three lanes. Uses the person's edited plan when there is one. |
+| Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, merges duplicates and opens public full text. |
+| Check | `verifier.py`, `evidence.py` | Proposes claims with quotes. Code then finds each quote in the source, drops the ones it cannot find and decides the status. |
+| Second reading | `audit.py` | A separate call sees only a claim and a passage, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that. |
+| Write | `writer.py`, `references.py` | Writes from the ledger. Markers and the reference list are built from source records. |
+| Review | `reviewer.py` | Accepts, asks for a redraft, or sends named gaps back to search. |
+
+Depth sets the limits:
+
+| Depth | Searches | Rounds of checking | Pages opened per round | Redrafts |
+| --- | --- | --- | --- | --- |
+| Quick | 3 | 1 | 3 | 0 |
+| Standard | 5 | 2 | 6 | 1 |
+| Deep | 8 | 3 | 10 | 2 |
+
+`REVISION_MAX` can lower the redrafts. Every model call goes through `calls.py`, which waits out rate limits, shortens prompts that are too long and repairs invalid JSON once.
+
 ## Module ownership
 
 | Module | Interface and responsibility |
@@ -16,10 +44,11 @@ The supported product is a local, single-owner research workspace: FastAPI serve
 | `src/services/provider_service.py` | Provider capabilities, endpoint validation and live account-model discovery. |
 | `src/services/job_runtime.py` | Bound admission/concurrency, retain task ownership, interrupt work and close tasks on shutdown. |
 | `src/services/research_service.py` | Execute the research graph and coordinate durable status/results with transient events. Graph imports are deferred until work starts. |
-| `src/agents/` | Bounded planning, retrieval, provenance checks, report writing and automated review. Provider construction lives in one factory. |
+| `src/agents/` | The research loop above. `llm_factory.py` is the only place that constructs a provider client. |
+| `src/services/report_service.py`, `bibliography.py` | Typeset the PDF and write BibTeX from source records. |
 | `src/repositories/` | Persist jobs, settings without credentials, reports, source records and evidence. |
 | `src/db/` | Async storage, compatibility upgrades and local database process ownership. |
-| `src/static/` | Existing editorial UI, authored controls, report navigation, preferences, provider connections and safe Markdown rendering. |
+| `src/static/` | The interface. `app.js` owns routes, the question and the running view; `report.js` the report and its tabs; `evidence-map.js` the map; `markdown.js` safe rendering; `providers.js` and `oauth.js` connections; `workspace.js` preferences; `controls.js` the select control. |
 
 ## Lifecycle and invariants
 
@@ -27,17 +56,21 @@ The supported product is a local, single-owner research workspace: FastAPI serve
 2. Startup acquires an OS lock for a local SQLite database before recovery runs. A second process cannot mark another running process's jobs interrupted. Closing the descriptor or process releases ownership; a stale filename is not an active lock.
 3. The database directory is created before connection. Compatibility upgrades preserve existing columns/data and add only known missing columns. This additive upgrade path is intentionally limited; destructive or multi-version hosted migrations need a versioned migration system.
 4. Admission records the job before its task starts. Task execution gets its own database session; a request-scoped session is never handed to a background task. Queue limits include active work.
-5. Sources have stable IDs. Evidence must match retrieved passages, and source URLs come from the corpus. Generated model agreement does not establish scientific truth.
+5. Sources have stable IDs. Evidence must match retrieved passages, and source URLs come from the corpus. A contested claim needs supporting and weakening passages from different sources. If the second reading fails, the first reading stays and the report says the check did not finish. Agreement between models does not establish scientific truth.
 6. Durable report state is committed before a terminal success event. Cancelled jobs cannot be overwritten by a late result. Shutdown cancels work and disposes database connections in `finally`.
 7. On restart, unfinished jobs are marked interrupted. The application does not restart inference using missing tab credentials. Users reconnect and explicitly start another investigation.
 8. SSE is an observation channel. Persisted job/report endpoints support reconnects and polling; in-memory events are not a durable queue or a cross-process event bus.
 
 ## Storage and credentials
 
-SQLite and exports live under the data directory; no external database or queue is required locally. Browser credentials remain in tab memory and are excluded from saved job settings. Optional `.env` keys are server credentials. Graph tracing is disabled for jobs carrying tab secrets; other tracing is opt-in. Raw configuration errors must not print secret inputs.
+SQLite and exports live under the data directory; no external database or queue is required locally. Browser credentials remain in tab memory and are excluded from saved job settings. Optional `.env` keys are server credentials. LangSmith tracing needs both `LANGSMITH_TRACING=true` and a key on the server, and is always off for jobs that use a key typed in the browser. Raw configuration errors must not print secret inputs.
+
+`reading.py` opens only public web addresses: it resolves each host, refuses private and local networks, and checks every redirect again.
 
 The ignored `data/` directory can still contain previously committed example fixtures. Those are not loaded as user history. Tests set a disposable data directory and empty credential environment before collection, and block unmocked provider HTTP traffic.
 
 ## Changes and verification
+
+`scripts/check.py` runs lint, formatting, the Python tests in separate processes and the browser script tests.
 
 Prefer fixes at the module that owns a behavior, then test through its interface: startup and real temporary storage for configuration/lifecycle; mocked HTTP protocols for provider adapters; graph-node contracts for research integrity; browser interactions and rendering tests for UI behavior. Do not add adapters for hypothetical platforms or split modules solely to reduce line count.
