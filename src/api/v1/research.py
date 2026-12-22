@@ -356,6 +356,30 @@ async def delete_job(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
     return {"message": "Investigation deleted"}
 
 
+def _small_map(sources: list[dict], claims: list[dict]) -> dict | None:
+    """Lanes and sightings only, so the library can draw each report's own map."""
+    if not sources or not claims:
+        return None
+    index = {s.get("source_id"): i for i, s in enumerate(sources) if s.get("source_id")}
+
+    def seen(claim: dict, stance: str) -> list[int]:
+        entries = claim.get("evidence") or []
+        return sorted(
+            {
+                index[e["source_id"]]
+                for e in entries
+                if e.get("stance") == stance and e.get("source_id") in index
+            }
+        )
+
+    return {
+        "lanes": [s.get("lane") for s in sources],
+        "claims": [
+            [c.get("status", "unverified"), seen(c, "supports"), seen(c, "weakens")] for c in claims
+        ],
+    }
+
+
 @router.get("", summary="List all jobs")
 async def list_jobs(
     limit: int = Query(default=25, ge=1, le=100),
@@ -375,6 +399,7 @@ async def list_jobs(
             "completed_at": j.completed_at.isoformat() if j.completed_at else None,
             "sources_count": len(j.sources_json or []),
             "claims": dict(Counter(c.get("status", "unverified") for c in j.evidence_json or [])),
+            "map": _small_map(j.sources_json or [], j.evidence_json or []),
             "settings": j.settings_json or {},
             "has_report": bool(j.report_markdown),
             "trace_url": j.trace_url,

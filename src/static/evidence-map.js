@@ -5,12 +5,12 @@
   const WIDTH = 640,
     HEIGHT = 560;
   const LANES = {
-    primary: { label: "Primary evidence", corner: [320, 52], text: [320, 26, "middle"] },
-    independent: { label: "Independent checks", corner: [52, 498], text: [30, 536, "start"] },
-    counter: { label: "Counter-evidence", corner: [588, 498], text: [610, 536, "end"] },
+    primary: { label: "Primary evidence", corner: [320, 58], text: [320, 14, "middle"] },
+    independent: { label: "Independent checks", corner: [56, 490], text: [30, 542, "start"] },
+    counter: { label: "Counter-evidence", corner: [584, 490], text: [610, 542, "end"] },
   };
   const ORDER = ["primary", "independent", "counter"];
-  const CENTER = [320, 349];
+  const CENTER = [320, 346];
   const STATUS = {
     supported: "Supported",
     contested: "Contested",
@@ -43,6 +43,59 @@
   }
   function statusMark(status) {
     return `<svg class="status-mark ${known(status)}" viewBox="-9 -9 18 18" aria-hidden="true">${markShape(known(status))}</svg>`;
+  }
+
+  /* The surveyor's sign for a station: a triangle over a fixed point. */
+  function station(x, y, r = 8) {
+    return `M${x} ${(y - r).toFixed(1)}L${(x + r * 0.9).toFixed(1)} ${(y + r * 0.6).toFixed(1)}H${(x - r * 0.9).toFixed(1)}Z`;
+  }
+  /* A small chart of the three lanes with one corner marked. */
+  function laneMark(lane) {
+    if (!LANES[lane]) return "";
+    const [x, y] = { primary: [10, 3.5], independent: [3, 15.5], counter: [17, 15.5] }[lane];
+    return `<svg class="lane-mark" viewBox="0 0 20 19" aria-hidden="true"><path d="M10 3.5L17 15.5H3Z"/><circle cx="${x}" cy="${y}" r="2.9"/></svg>`;
+  }
+  /* How far down a source was read: record, excerpt or abstract, full text. */
+  function readMark(level) {
+    const depth = { "full text": 3, abstract: 2, excerpt: 1 }[level] || 0;
+    return `<svg class="read-mark" viewBox="0 0 12 18" aria-hidden="true">${[0, 1, 2]
+      .map((n) => `<rect x="1" y="${1 + n * 5.6}" width="10" height="4.2"${n < depth ? ' class="on"' : ""}/>`)
+      .join("")}</svg>`;
+  }
+  /* A whole report at a glance, drawn from its own lanes and sightings. */
+  function thumb(map, kind = "") {
+    if (!map)
+      return `<svg class="map-thumb blank ${kind}" viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true"><path class="frame" d="${outline(1)}"/></svg>`;
+    const sources = map.lanes.map((lane, i) => ({ lane, source_id: String(i) }));
+    const claims = map.claims.map(([status, supports, weakens]) => ({
+      status,
+      evidence: [
+        ...supports.map((n) => ({ source_id: String(n), stance: "supports" })),
+        ...weakens.map((n) => ({ source_id: String(n), stance: "weakens" })),
+      ],
+    }));
+    const { at, points } = layout(sources, claims);
+    let lines = "",
+      marks = "";
+    claims.forEach((claim, i) => {
+      if (!points[i]) return;
+      const [x, y] = points[i].map((n) => n.toFixed(0));
+      for (const e of claim.evidence) {
+        const from = at.get(e.source_id);
+        lines += `<path class="sight ${e.stance}" d="M${from[0].toFixed(0)} ${from[1].toFixed(0)}L${x} ${y}"/>`;
+      }
+      marks += `<g class="${known(claim.status)}">${markShape(known(claim.status), +x, +y, 22)}</g>`;
+    });
+    return `<svg class="map-thumb" viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true"><path class="frame" d="${outline(1)}"/><path class="band" d="${outline(0.55)}"/>${lines}${marks}</svg>`;
+  }
+  /* The triangle, or a smaller copy of it around the centre. */
+  function outline(scale) {
+    const [a, b, c] = ORDER.map((lane) =>
+      mix(CENTER, LANES[lane].corner, scale)
+        .map((n) => n.toFixed(1))
+        .join(" "),
+    );
+    return `M${a}L${b}L${c}Z`;
   }
 
   function sourcePositions(sources) {
@@ -146,15 +199,17 @@
     const stations = sources
       .map((s, index) => {
         const p = at.get(idOf(s, index));
-        return `<circle class="station${used.has(s.source_id) ? " used" : ""}" data-source="${esc(s.source_id)}" cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="5"><title>${esc(s.title)}</title></circle>`;
+        const [x, y] = p.map((n) => Number(n.toFixed(1)));
+        const cited = used.has(s.source_id);
+        const out = mix(CENTER, p, 1 + 21 / distance(CENTER, p));
+        return `<g class="station${cited ? " used" : ""}" data-source="${esc(s.source_id)}"><title>${esc(s.title)}</title><path d="${station(x, y)}"/>${cited ? `<text x="${out[0].toFixed(1)}" y="${(out[1] + 5).toFixed(1)}" text-anchor="middle">${index + 1}</text>` : ""}</g>`;
       })
       .join("");
-    const [a, b, c] = ORDER.map((lane) => LANES[lane].corner.join(" "));
     const labels = ORDER.map((lane, n) => {
       const [x, y, anchor] = LANES[lane].text;
-      return `<text x="${x}" y="${y}" text-anchor="${anchor}">${LANES[lane].label}${counts[n] ? ` <tspan>${counts[n]}</tspan>` : ""}</text>`;
+      return `<text class="lane-name" x="${x}" y="${y}" text-anchor="${anchor}">${LANES[lane].label}${counts[n] ? ` <tspan>${counts[n]}</tspan>` : ""}</text>`;
     }).join("");
-    return `<svg class="evidence-map${animate ? " animate" : ""}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="${interactive ? "group" : "img"}" aria-label="Evidence map. ${esc(describe(sources, claims))}"><path class="frame" d="M${a}L${b}L${c}Z"/>${lines.join("")}${stations}${labelled || !sources.length ? labels : ""}${marks.join("")}</svg>`;
+    return `<svg class="evidence-map${animate ? " animate" : ""}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="${interactive ? "group" : "img"}" aria-label="Evidence map. ${esc(describe(sources, claims))}"><path class="frame" d="${outline(1)}"/>${[0.74, 0.5, 0.27].map((scale) => `<path class="band" d="${outline(scale)}"/>`).join("")}${lines.join("")}${stations}${labelled || !sources.length ? labels : ""}${marks.join("")}</svg>`;
   }
 
   function mount(host, sources, claims, options = {}) {
@@ -210,7 +265,7 @@
     };
   }
 
-  const api = { bearing, mount, svg, layout, statusMark, STATUS, LANES, known };
+  const api = { bearing, mount, svg, layout, thumb, laneMark, readMark, station, statusMark, STATUS, LANES, known };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NoevraMap = api;
 })(typeof window === "undefined" ? {} : window);

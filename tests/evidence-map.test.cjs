@@ -1,6 +1,6 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { layout, svg } = require("../src/static/evidence-map.js");
+const { layout, svg, thumb } = require("../src/static/evidence-map.js");
 
 const lanes = ["primary", "independent", "counter"];
 const sources = Array.from({ length: 30 }, (_, i) => ({
@@ -13,7 +13,7 @@ const claim = (ids, status = "supported") => ({
   status,
   evidence: ids.map((id) => ({ source_id: id, stance: "supports" })),
 });
-const center = [320, 349];
+const center = [320, 346];
 const away = (p) => Math.hypot(p[0] - center[0], p[1] - center[1]);
 
 test("a claim seen from every lane sits nearer the middle than one with a single source", () => {
@@ -48,4 +48,12 @@ test("a passage that does not settle a claim is not drawn as a sightline", () =>
       { source_id: "S-1", stance: "supports" }, { source_id: "S-2", stance: "neutral" } ] },
   ]);
   assert.equal(drawn.match(/class="sight/g).length, 1);
+});
+
+test("a library map draws one mark per located claim and stays empty without a report", () => {
+  const drawn = thumb({ lanes, claims: [["supported", [0, 1], []], ["contested", [0], [2]], ["unverified", [], []]] });
+  assert.equal(drawn.match(/class="sight/g).length, 4);
+  assert.equal(drawn.match(/<g class=/g).length, 2);
+  assert.ok(thumb(null, "stopped").includes("blank stopped"));
+  assert.ok(!thumb(null).includes("sight"));
 });

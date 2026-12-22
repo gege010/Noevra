@@ -53,3 +53,20 @@ def test_plan_endpoint_returns_an_editable_plan_or_a_safe_reason():
         response = client.post("/api/v1/research/plan", json=body)
     assert response.status_code == 502 and response.json()["detail"] == "Usage limit reached."
     assert client.post("/api/v1/research/plan", json={"query": "No connection"}).status_code == 422
+
+
+def test_library_map_keeps_lanes_and_only_passages_that_bear_on_a_claim():
+    from src.api.v1.research import _small_map
+
+    sources = [{"source_id": "S-1", "lane": "primary"}, {"source_id": "S-2", "lane": "counter"}]
+    evidence = [
+        {"source_id": "S-1", "stance": "supports"},
+        {"source_id": "S-1", "stance": "supports"},
+        {"source_id": "S-2", "stance": "weakens"},
+        {"source_id": "S-2", "stance": "neutral"},
+        {"source_id": "gone", "stance": "supports"},
+    ]
+    drawn = _small_map(sources, [{"status": "contested", "evidence": evidence}, {}])
+    assert drawn["lanes"] == ["primary", "counter"]
+    assert drawn["claims"] == [["contested", [0], [1]], ["unverified", [], []]]
+    assert _small_map(sources, []) is None

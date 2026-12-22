@@ -41,7 +41,7 @@ function displayReport(report) {
   renderWarning();
   renderArticle();
   renderOpenQuestions();
-  $("evidenceFilter").value = "all";
+  state.evidenceFilter = "all";
   $("sourceSearch").value = "";
   window.NoevraControls?.sync();
   renderEvidence();
@@ -58,12 +58,23 @@ function renderStats() {
   const counts = Object.keys(window.NoevraMap.STATUS)
     .map((status) => [status, claims().filter((c) => window.NoevraMap.known(c.status) === status).length])
     .filter(([, count]) => count)
-    .map(([status, count]) => `${count} ${statusName(status).toLowerCase()}`);
-  const checked = counts.length
-    ? `${plural(claims().length, "claim")} checked: ${counts.join(", ")}.`
-    : "No claims were checked.";
+    .map(([status, count]) => [status, `<b>${count}</b> ${statusName(status).toLowerCase()}`]);
+  $("claimStrip").innerHTML = counts
+    .map(
+      ([status, label]) =>
+        `<div><p>${label}</p>${claims()
+          .map((claim, n) =>
+            window.NoevraMap.known(claim.status) === status
+              ? `<button type="button" data-claim-index="${n}" aria-label="${esc(claim.claim)}" title="${esc(claim.claim)}">${statusMark(claim.status)}</button>`
+              : "",
+          )
+          .join("")}</div>`,
+    )
+    .join("");
+  $("countEvidence").textContent = claims().length || "";
+  $("countSources").textContent = report.sources.length || "";
   $("reportStats").textContent =
-    `${checked} ${plural(report.sources.length, "source")} collected at ${report.depth || "standard"} depth, ${formatDate(report.generated_at)}.`;
+    `${counts.length ? "" : "No claims were checked. "}${plural(report.sources.length, "source")} collected at ${report.depth || "standard"} depth, ${formatDate(report.generated_at)}.`;
 }
 function renderWarning() {
   const review = lastLog("reviewer").critique || {};
@@ -126,10 +137,11 @@ function renderOpenQuestions() {
 
 /* One detail view, used beside the article and in the sheet on small screens. */
 const STANCE = { supports: "For", weakens: "Against" };
+const STATION = `<svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><path d="M11 2L20.5 18H1.5Z"/><circle cx="11" cy="12.7" r="2.2"/></svg>`;
 function passage(entry, withSource = true) {
   const index = sourceIndex(entry.source_id);
   const source = state.report.sources[index];
-  return `<figure class="passage ${STANCE[entry.stance] ? entry.stance : ""}"><blockquote>${esc(entry.passage)}</blockquote>${withSource ? `<figcaption>${STANCE[entry.stance] || "On the topic, but does not settle it"}: ${source ? `<button class="source-link" type="button" data-source-index="${index}">${esc(source.title)} [${index + 1}]</button>` : esc(entry.publisher || entry.source_id)}</figcaption>` : ""}</figure>`;
+  return `<figure class="passage ${STANCE[entry.stance] ? entry.stance : ""}">${STATION}<blockquote>${esc(entry.passage)}</blockquote>${withSource ? `<figcaption>${STANCE[entry.stance] || "On the topic, but does not settle it"}: ${source ? `<button class="source-link" type="button" data-source-index="${index}">${esc(source.title)} [${index + 1}]</button>` : esc(entry.publisher || entry.source_id)}</figcaption>` : ""}</figure>`;
 }
 function noteField(id) {
   const note = read(notesKey())[id] || {};
@@ -146,7 +158,7 @@ function sourceDetail(index) {
   return `<h2 tabindex="-1"><span class="ref-number">${index + 1}</span> ${esc(source.title || "Untitled source")}</h2><p class="source-meta">${esc(sourceMeta(source))}</p><p class="read-level">${esc(READ_LEVELS[source.read] || "Read as search excerpt")}. ${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">Open the source</a>` : ""}</p>${
     uses.length
       ? `<h3>What it was used for</h3>${uses.map(({ claim, n, entries }) => `<div class="use"><button class="claim-link" type="button" data-claim-index="${n}">${statusMark(claim.status)}<span>${esc(claim.claim)}</span></button>${entries.map((e) => passage(e, false)).join("")}</div>`).join("")}`
-      : `<p>No checked claim quotes this source.</p>${text ? `<figure class="passage"><blockquote>${esc(text.slice(0, 900))}${text.length > 900 ? "…" : ""}</blockquote></figure>` : ""}`
+      : `<p>No checked claim quotes this source.</p>${text ? `<figure class="passage">${STATION}<blockquote>${esc(text.slice(0, 900))}${text.length > 900 ? "…" : ""}</blockquote></figure>` : ""}`
   }${noteField("source-" + index)}`;
 }
 function claimDetail(index) {
@@ -159,7 +171,7 @@ function claimBody(claim) {
     (a, b) => rank(a.stance) - rank(b.stance),
   );
   const caveat = claim.methodological_caveats || claim.reason;
-  return `${evidence.length ? evidence.map((e) => passage(e)).join("") : "<p>No passage in the collected sources could be matched to this claim.</p>"}${caveat ? `<p class="caveat">${esc(caveat)}</p>` : ""}`;
+  return `${evidence.length ? `<div class="sightings">${evidence.map((e) => passage(e)).join("")}</div>` : "<p class=\"caveat\">No passage in the collected sources could be matched to this claim.</p>"}${caveat ? `<p class="caveat">${esc(caveat)}</p>` : ""}`;
 }
 function overview() {
   const items = coverage();
@@ -175,7 +187,7 @@ function showInspector(kind, index) {
     button.classList.toggle("active", kind === "source" && Number(button.dataset.citation) === index + 1),
   );
   if (!kind) {
-    $("inspector").innerHTML = overview();
+    $("inspector").innerHTML = `<div class="inspector-hold">${overview()}</div>`;
     window.NoevraMap.mount(
       $("inspector").querySelector(".inspector-map"),
       state.report.sources,
@@ -185,7 +197,8 @@ function showInspector(kind, index) {
     return;
   }
   const body = kind === "source" ? sourceDetail(index) : claimDetail(index);
-  const host = inline ? $("inspector") : $("inspectorSheetBody");
+  if (inline) $("inspector").innerHTML = '<div class="inspector-hold"></div>';
+  const host = inline ? $("inspector").firstElementChild : $("inspectorSheetBody");
   // A field can exist once only, or its label would point at the wrong copy.
   if (!inline) showInspector();
   host.innerHTML = `${inline ? '<button class="text-button" type="button" data-overview>Back to the map</button>' : ""}<div class="detail">${body}</div>`;
@@ -195,7 +208,13 @@ function showInspector(kind, index) {
 }
 
 function renderEvidence() {
-  const filter = $("evidenceFilter").value;
+  const filter = state.evidenceFilter;
+  const known = window.NoevraMap.known;
+  $("evidenceFilter").innerHTML = [["all", "All claims"], ...Object.entries(window.NoevraMap.STATUS)]
+    .map(([status, name]) => [status, name, claims().filter((c) => status === "all" || known(c.status) === status).length])
+    .filter(([status, , count]) => count || status === filter)
+    .map(([status, name, count]) => `<button type="button" data-show="${status}" aria-pressed="${status === filter}">${status === "all" ? "" : statusMark(status)}${name} <b>${count}</b></button>`)
+    .join("");
   const shown = claims()
     .map((claim, index) => ({ claim, index }))
     .filter(({ claim }) => filter === "all" || window.NoevraMap.known(claim.status) === filter);
@@ -203,8 +222,7 @@ function renderEvidence() {
   state.evidenceMap = window.NoevraMap.mount(map, state.report.sources, claims(), {
     onSelect: (index) => {
       if (!document.querySelector(`#evidenceList [data-claim-card="${index}"]`)) {
-        $("evidenceFilter").value = "all";
-        window.NoevraControls?.sync();
+        state.evidenceFilter = "all";
         renderEvidence();
         state.evidenceMap.select(index);
       }
@@ -258,12 +276,13 @@ function renderSources() {
         .map(({ source, index }) => {
           const link = sourceUrl(source);
           const used = uses.get(source.source_id);
+          const { LANES, laneMark, readMark } = window.NoevraMap;
           const facts = [
-            READ_LEVELS[source.read],
+            READ_LEVELS[source.read] && readMark(source.read) + READ_LEVELS[source.read],
+            LANES[source.lane] && laneMark(source.lane) + LANES[source.lane].label,
             used ? `Used in ${plural(used, "claim")}` : "Not quoted",
-            window.NoevraMap.LANES[source.lane]?.label,
           ].filter(Boolean);
-          return `<li><span class="ref-number">${index + 1}</span><div><button class="source-link" type="button" data-source-index="${index}">${esc(source.title || "Untitled source")}</button><p class="source-meta">${esc(sourceMeta(source))}</p><p class="facts">${facts.map((f) => `<span>${esc(f)}</span>`).join("")}</p></div>${link ? `<a class="icon-button" href="${esc(link)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(source.title || "source")}">${icons("external")}</a>` : ""}</li>`;
+          return `<li class="${used ? "used" : ""}"><span class="ref-number">${index + 1}</span><div><button class="source-link" type="button" data-source-index="${index}">${esc(source.title || "Untitled source")}</button><p class="source-meta">${esc(sourceMeta(source))}</p><p class="facts">${facts.map((f) => `<span>${f}</span>`).join("")}</p></div>${link ? `<a class="icon-button" href="${esc(link)}" target="_blank" rel="noopener noreferrer" aria-label="Open ${esc(source.title || "source")}">${icons("external")}</a>` : ""}</li>`;
         })
         .join("")}</ol>`
     : `<div class="empty"><h2>${words ? "No source matches that search" : "No sources were found"}</h2></div>`;
@@ -285,10 +304,10 @@ function renderMethod() {
     ["Depth", state.report.depth],
     ["Your instructions", settings.guidance],
   ].filter(([, value]) => value);
-  $("panelProcess").innerHTML = `<section><h2>The review</h2><p>${verdict}</p>${list("What needs care", review.weaknesses)}${list("What holds up", review.strengths)}<p class="hint">The review is done by the same kind of model that wrote the report. It is a second look, not proof.</p></section>
-    <section><h2>What the agents did</h2><ol class="run-log">${state.report.step_logs.map(logEntry).join("")}</ol></section>
+  $("panelProcess").innerHTML = `<div><section><h2>The review</h2><p>${verdict}</p>${list("What needs care", review.weaknesses)}${list("What holds up", review.strengths)}<p class="hint">The review is done by the same kind of model that wrote the report. It is a second look, not proof.</p></section>
+    <section><h2>What the agents did</h2><ol class="run-log">${state.report.step_logs.map(logEntry).join("")}</ol></section></div><div>
     ${plan.contract?.must_resolve ? `<section><h2>What the report had to settle</h2>${plan.contract.scope ? `<p>${esc(plan.contract.scope)}</p>` : ""}<ol>${plan.contract.must_resolve.map((q) => `<li>${esc(q)}</li>`).join("")}</ol></section>` : ""}
-    <section><h2>Setup</h2><dl>${run.map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${safeUrl(state.report.trace_url) ? `<a href="${esc(safeUrl(state.report.trace_url))}" target="_blank" rel="noopener noreferrer">Open the execution trace</a>` : ""}</section>`;
+    <section><h2>Setup</h2><dl>${run.map(([name, value]) => `<div><dt>${name}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl>${safeUrl(state.report.trace_url) ? `<a href="${esc(safeUrl(state.report.trace_url))}" target="_blank" rel="noopener noreferrer">Open the execution trace</a>` : ""}</section></div>`;
 }
 function noteEntries() {
   return Object.entries(read(notesKey())).flatMap(([id, note]) => {
@@ -304,6 +323,7 @@ function noteEntries() {
 }
 function renderNotes() {
   const entries = noteEntries().sort((a, b) => Boolean(b.pin) - Boolean(a.pin));
+  $("countNotes").textContent = entries.length || "";
   $("panelNotes").innerHTML = entries.length
     ? `<div class="notes-head"><p>Kept in this browser only.</p><button class="secondary-button" type="button" id="exportNotes">Export notes</button></div>${entries
         .map(
@@ -413,7 +433,13 @@ function bindReport() {
     const card = event.target.closest("[data-claim-card]");
     if (card) state.evidenceMap?.select(Number(card.dataset.claimCard));
   });
-  $("evidenceFilter").addEventListener("change", renderEvidence);
+  $("evidenceFilter").addEventListener("click", (event) => {
+    const show = event.target.closest("[data-show]")?.dataset.show;
+    if (!show) return;
+    state.evidenceFilter = show;
+    renderEvidence();
+    $("evidenceFilter").querySelector(`[data-show="${show}"]`).focus();
+  });
   $("sourceSearch").addEventListener("input", renderSources);
   $("copyReportBtn").addEventListener("click", copyReport);
   $("runAgainBtn").addEventListener("click", () => runAgain(state.report));
