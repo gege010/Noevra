@@ -53,9 +53,9 @@
     page.dataset.theme = dark ? "dark" : "light";
     page.dataset.readingSize = preferences.reading;
     page.dataset.reduceMotion = String(preferences.motion);
-    document.querySelector('meta[name="theme-color"]').content = dark ? "#2a2617" : "#f2dfa4";
+    document.querySelector('meta[name="theme-color"]').content = dark ? "#0c0c0e" : "#ffffff";
     $("themeToggle").innerHTML = icons(dark ? "sun" : "moon");
-    $("themeToggle").setAttribute("aria-label", `Switch to the ${dark ? "day" : "night"} chart`);
+    $("themeToggle").setAttribute("aria-label", `Switch to the ${dark ? "light" : "dark"} theme`);
   }
   function syncFields() {
     for (const [id, key] of Object.entries(fields)) $(id).value = preferences[key];

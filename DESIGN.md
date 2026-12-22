@@ -2,64 +2,57 @@
 
 ## Idea
 
-Surveyors fix a point by sighting it from several known positions. Noevra does this with claims: sources are stations, passages are sightlines, and a claim holds where they meet. The interface is a **nautical chart**, printed for day and for night.
+A quiet page for serious reading. The interface stays neutral and spacious so the question, the report and its evidence are the only things that speak. It should feel like a precise instrument: clean, calm and finished.
 
-- **Land** is fixed ground: the top bar and dialog headers.
-- **Water** is what is being surveyed: the page, the maps, the depth control. Deeper water is darker.
-- **Magenta** is the overprint: what the person can do and where they are, and nothing else.
+The one bold element is the **evidence map**. Sources stand on the sides of a triangle, one corner per search lane, and a claim sits where their sightlines meet. The logo is the same triangle. Nothing else on the page competes with it.
 
-The bold element is the **evidence map**. New components should be something a chart already has, and must carry information. If a chart part would only decorate, leave it out.
+The owner rejected an earlier nautical chart theme as too decorated. Do not bring back themed frames, textures or illustrated controls.
 
 ## Colour
 
 Tokens live at the top of `src/static/app.css`.
 
-| Token | Role | Day | Night |
+| Token | Role | Light | Dark |
 | --- | --- | --- | --- |
-| `--sea` | Page | `#e3eff4` | `#0a1922` |
-| `--sheet` | Paper: reports, forms, dialogs | `#fbfdfd` | `#112733` |
-| `--shoal`, `--mid`, `--deep` | Water, shallow to deep | `#d3e6ee` to `#8fc0d3` | `#173543` to `#275c70` |
-| `--land` | Navigation and dialog headers | `#f2dfa4` | `#2a2617` |
-| `--ink` | Text, frames, the chosen segment | `#14262f` | `#e9f1f2` |
-| `--pen` | Links, focus, position | `#a80f57` | `#f78fbd` |
-| `--pen-fill` | Filled actions, white text | `#a80f57` | `#c02f79` |
-| `--supported` | Claim supported | `#0a6656` | `#62cfb8` |
-| `--contested` | Claim contested, errors | `#ad3f0b` | `#f59b62` |
-| `--unverified` | Claim unverified | `#566b74` | `#a3bac2` |
-| `--stale` | Claim out of date | `#64548a` | `#bfade6` |
+| `--page` | Background | `#ffffff` | `#0c0c0e` |
+| `--surface` | Panels that group something | `#f5f5f7` | `#18181b` |
+| `--raised` | Fields, menus, dialogs | `#ffffff` | `#212125` |
+| `--tint` | Segmented controls, quiet buttons, hover | `#e8e8ed` | `#2c2c31` |
+| `--ink`, `--muted` | Text | `#1d1d1f`, `#62626a` | `#f5f5f7`, `#a4a4ac` |
+| `--accent` | Links, focus, selection on the map | `#0060c0` | `#6cb2ff` |
+| `--accent-fill` | The main action, white text | `#0068d1` | `#0a6cdb` |
+| `--supported` | Claim supported | `#0a7a5c` | `#4fcfa3` |
+| `--contested` | Claim contested, errors | `#b84a00` | `#ff9f5a` |
+| `--unverified` | Claim unverified | `#6e6e76` | `#a4a4ac` |
+| `--stale` | Claim out of date | `#7354b0` | `#bda4f2` |
 
-Status colours belong to claims, and each status also has its own shape. Text keeps a contrast of at least 4.5:1 on every surface it is used on.
+Blue means "you can act on this". Status colours belong to claims, and each status also has its own shape. Text keeps a contrast of at least 4.5:1 on every surface it is used on.
 
 ## Type
 
-- **Source Sans 3** is for controls and explanations.
-- **Source Serif 4** is for titles, questions and everything read as research.
-- **Serif italic figures** are for counts and reference numbers, like soundings on a chart.
+- **Manrope** is for the interface and headings, set tight at large sizes.
+- **Source Serif 4** is for research: a report's question, its text and its passages.
 - Fonts are bundled. The PDF uses Manrope and Newsreader, because its library needs `.ttf` files.
 - Reading size has three steps, set in Settings.
 
 ## Components
 
-- **Neatline.** The graduated border under the top bar, under dialog headers and around framed maps. Nowhere else.
-- **Evidence map** (`evidence-map.js`). A filled triangle is a station a claim used, with its reference number; a hollow one was read but not used. Water deepens toward the centre, where a claim is seen from every side. Lines appear only for passages that support or weaken.
+- **Question field.** The first page is one centred field with depth, model and start inside it. The latest report and its map follow below.
+- **Evidence map** (`evidence-map.js`). A filled point on the edge is a source a claim used, with its reference number; a hollow one was read but not used. Lines appear only for passages that support or weaken. Pointing at a claim lights its sightlines.
 - **Small map** (`thumb`). The same drawing for a library row, from the `map` field of the job list. A stopped run is an empty dashed triangle.
-- **Lane and reading marks** (`laneMark`, `readMark`). A triangle with one corner marked, and a three-step gauge: excerpt, abstract, full text.
-- **Depth.** Three radio buttons over a sea floor. A lead line drops to the chosen depth, and the contours behind the first page number the searches that depth allows.
-- **Buttons.** One pointed magenta button for the way forward on a page. Ink for finishing a dialog, outline for the alternative, icon and word for tools.
-- **Segments.** A `<select data-segments>` with a few fixed options becomes a row of radio buttons. Longer lists open as a menu. The native select always holds the value.
-- **Position fix.** A circle around a point marks the current place in navigation, settings and contents.
-- **Scale bar.** Run progress: filled for done, hatched for now, open for later.
-- **Track.** What the agents did, as waypoints on a line.
+- **Lane mark** (`laneMark`). A triangle with one corner marked.
+- **Segmented control.** Depth, report views and short settings share it. A `<select data-segments>` with a few fixed options becomes one; the native select always holds the value. Longer lists open as a menu.
+- **Buttons.** One blue pill for the main action, a grey pill for the alternative, icon and word for tools, blue text for the rest.
+- **Progress.** Five bars: filled for done, moving for now, pale for later.
 - **Claim strip.** One mark per claim under the report title. Each opens its claim.
-- **Citation.** A small flag that points back at its sentence.
-- **Passage.** Hangs from its claim on a line that ends in a station: solid for, dashed against, dotted when it does not settle the claim.
-- **Caution area.** A dashed magenta outline for reservations, failures and open questions.
+- **Citation.** A small round number that opens its passage.
+- **Passage.** Hangs from its claim on a line that ends in a source point: solid for, dashed against, dotted when it does not settle the claim.
 
 ## Layout
 
-One column to ask, two to read. The report is one sheet with index tabs: contents on the left, text, then the map or inspector on the right. Below 1080 pixels the contents fold away and the inspector opens as a sheet, below 860 columns stack, below 640 controls fill the width. Touch targets are at least 40 pixels high, apart from links inside text and the marks in the claim strip, which also exist as cards.
+One column to ask, two to read. Space and alignment separate things first, a hairline second, a panel only when a group needs to stand apart. The report has contents on the left, text, then the map or inspector on the right. Below 1080 pixels the contents fold away and the inspector opens as a sheet, below 860 columns stack, below 640 controls fill the width. Touch targets are at least 40 pixels high, apart from links inside text, segments in the depth control and the marks in the claim strip.
 
-Corners are 2 pixels. Shadows are kept for paper lying above the water: the question form, the report sheet, menus and dialogs.
+Buttons, search and segments are pills. Fields have 12 pixel corners, menus 16, panels and dialogs 24 to 36. Shadows are only for things that float: the question field, menus, dialogs, messages.
 
 ## Words
 
