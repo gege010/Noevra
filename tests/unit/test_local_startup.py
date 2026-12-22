@@ -1,6 +1,7 @@
 """First-run behavior must not rely on a developer's files, keys or CWD."""
 
 from pathlib import Path
+import re
 import subprocess
 import sys
 
@@ -45,14 +46,21 @@ def test_fresh_workspace_starts_and_serves_without_provider_keys():
         providers = client.get("/api/v1/research/providers").json()
         assert len(providers) == 8
         assert all(not info["configured_in_backend"] for info in providers.values())
-        for asset in (
-            "/",
-            "/static/app.js",
-            "/static/providers.js",
-            "/static/app.css",
-            "/static/fonts/Manrope.ttf",
-        ):
-            assert client.get(asset).status_code == 200
+        page = client.get("/").text
+        assets = set(re.findall(r'(?:src|href)="(/static/[^"]+)"', page))
+        styles = client.get("/static/app.css").text
+        assets |= {f"/static/{path}" for path in re.findall(r'url\("([^"]+)"\)', styles)}
+        assert len(assets) > 15
+        # Browsers may hold pre-3.0 copies of these names, so the address carries the version.
+        version = client.get("/api/info").json()["version"]
+        assert f"/static/controls.js?v={version}" in assets
+        for asset in sorted(assets):
+            response = client.get(asset)
+            assert response.status_code == 200, asset
+            assert response.headers["cache-control"] == "no-cache"
+        assert (
+            client.get("/api/info").json()["version"] in (APP_ROOT / "pyproject.toml").read_text()
+        )
 
 
 def test_installed_check_from_another_directory_has_no_provider_calls(tmp_path):

@@ -12,18 +12,18 @@
     if (catalogs[provider]?.loading) return "Checking available models…";
     if (catalogs[provider]?.error) return catalogs[provider].error;
     if (catalogs[provider]?.models)
-      return `${catalogs[provider].models.length} available models · checked this session`;
+      return `Connected, ${catalogs[provider].models.length} models available`;
     return saved.key
-      ? "Connected · catalog not checked"
+      ? "Connected, models not checked yet"
       : state.providers[provider]?.configured_in_backend
-        ? "Server key configured · catalog not checked"
+        ? "Key found on the server"
         : "Not connected";
   }
   function renderConnections() {
     $("providerConnections").innerHTML = Object.entries(state.providers)
       .map(
         ([id, info]) =>
-          `<button class="provider-row" data-connect-provider="${esc(id)}"><span class="account-avatar">${esc(info.name.slice(0, 1))}</span><span><strong>${esc(info.name)}</strong><small>${esc(status(id))}</small><small class="auth-method">${info.oauth?.supported ? "OAuth + API key" : ["ollama", "custom"].includes(id) ? "Your endpoint" : "API key"}</small></span><svg class="icon" aria-hidden="true"><use href="#i-arrow" /></svg></button>`,
+          `<button class="provider-row" data-connect-provider="${esc(id)}"><span><strong>${esc(info.name)}</strong><small>${esc(status(id))}</small><small class="auth-method">${info.oauth?.supported ? "Sign in or API key" : ["ollama", "custom"].includes(id) ? "Your endpoint" : "API key"}</small></span><span class="row-action">Set up</span></button>`,
       )
       .join("");
   }
@@ -32,7 +32,7 @@
     $("connectionHint").hidden = Boolean(state.model);
     $("connectionHintText").textContent = loading
       ? "Finding models available to your account…"
-      : "Connect a model provider to start your first investigation.";
+      : "Noevra needs a language model to work with.";
     $("connectWorkspaceBtn").hidden = loading;
   }
   function renderModels() {
@@ -47,7 +47,7 @@
       ? rows
           .map(
             (m) =>
-              `<option value="${esc(m.id)}">${esc(m.name)}${m.name !== m.id ? " · " + esc(m.id) : ""}</option>`,
+              `<option value="${esc(m.id)}">${esc(m.name)}${m.name !== m.id ? ` (${esc(m.id)})` : ""}</option>`,
           )
           .join("")
       : `<option value="">${catalog?.loading ? "Loading models…" : query ? "No matching models" : "No models available"}</option>`;
@@ -61,7 +61,7 @@
     // Filtering is a view operation; it must not silently change the chosen model.
     if (!query && !catalog?.loading) selectModel();
     renderReadiness();
-    root.ScholarControls?.sync();
+    root.NoevraControls?.sync();
   }
   function selectModel(commitSelection = false) {
     if (!state.provider) return;
@@ -199,21 +199,15 @@
   }
   async function connectOAuth() {
     const provider = editing;
-    if (state.running) {
-      notify(
-        "Complete the current research before leaving this page to sign in.",
-      );
-      return;
-    }
     try {
-      const pending = await root.ScholarOAuth.createPKCE();
+      const pending = await root.NoevraOAuth.createPKCE();
       pending.provider = provider;
       pending.nonce = crypto.randomUUID();
       pending.redirect_uri = location.origin + location.pathname;
       pending.draft = $("queryInput").value;
       let target;
       if (provider === "openrouter")
-        target = root.ScholarOAuth.authorizationUrl(
+        target = root.NoevraOAuth.authorizationUrl(
           pending.redirect_uri,
           pending.challenge,
           pending.state,
@@ -292,7 +286,7 @@
       location.pathname + (params.size ? "?" + params : "") + location.hash,
     );
     if (pending?.draft) $("queryInput").value = pending.draft;
-    if (error || !root.ScholarOAuth.validatePending(pending, returnedState)) {
+    if (error || !root.NoevraOAuth.validatePending(pending, returnedState)) {
       notify(
         "Sign-in was cancelled, expired or did not match this tab. Reconnect from Settings.",
         true,
@@ -403,7 +397,7 @@
     });
     $("backToConnections").addEventListener("click", () => {
       $("connectionDialog").close();
-      root.ScholarWorkspace.openSettings("connections");
+      root.NoevraWorkspace.openSettings("connections");
     });
     $("saveProviderBtn").addEventListener("click", async () => {
       const previous = connection(editing),
@@ -462,7 +456,7 @@
         await Promise.allSettled([loadProviders(), loadJobs()]);
         capabilities = await request("/api/v1/auth/capabilities");
         await handleCallback();
-        if (state.running && state.jobId) connectStream(state.jobId);
+        route();
       } catch (error) {
         $("unlockError").textContent = error.message;
       }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from typing import Literal
+from src.agents.contracts import ResearchPlan
 from src.config import get_settings
 from pydantic import BaseModel, Field, model_validator
 
@@ -9,6 +10,14 @@ from pydantic import BaseModel, Field, model_validator
 class ResearchRequest(BaseModel):
     query: str = Field(
         ..., min_length=3, max_length=1500, description="Research topic, hypothesis, or inquiry"
+    )
+    guidance: str = Field(
+        default="",
+        max_length=1500,
+        description="What the agents should check: studies, dates, competing explanations",
+    )
+    plan: ResearchPlan | None = Field(
+        default=None, description="An approved plan. Without one the planner writes it."
     )
     provider: str = Field(
         default_factory=lambda: get_settings().default_provider,
@@ -61,6 +70,7 @@ class ResearchRequest(BaseModel):
     @model_validator(mode="after")
     def validate_sources(self):
         self.query = self.query.strip()
+        self.guidance = self.guidance.strip()
         self.model = self.model.strip()
         if not self.model:
             raise ValueError("Choose a non-empty model identifier")

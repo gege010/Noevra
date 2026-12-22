@@ -1,184 +1,121 @@
-"""Planner agent node — formulates multi-angle academic research vectors."""
+"""Planner: turn a question into sub-questions and searches from three directions."""
 
 from __future__ import annotations
-import structlog
-from langchain_core.messages import SystemMessage, HumanMessage
-from src.agents.state import AgentState
-from src.agents.contracts import ResearchPlan, json_object
-from src.agents.llm_factory import create_llm
 
-try:
-    from langchain_groq import ChatGroq
-except ImportError:
-    ChatGroq = None
+from datetime import date
+
+import structlog
+
+from src.agents.calls import ResearchError, ask_json
+from src.agents.contracts import ResearchPlan
+from src.agents.llm_factory import create_llm
+from src.agents.state import AgentState
 
 logger = structlog.get_logger()
 
-PLANNER_SYSTEM = """You are an elite Academic Research Director and Methodologist.
-Your mission is to decompose the user's research topic into rigorous, orthogonal scientific research vectors.
+SEARCHES = {"quick": 3, "standard": 5, "deep": 8}
+ENGINES = {"biomedical": "pubmed", "cs_ai": "arxiv", "physics": "arxiv"}
 
-Guidelines for Academic Investigation:
-1. Formulate specific, query-ready research vectors (not vague topics).
-2. For each vector, specify:
-   - title: concise title of the vector
-   - search_query: precise academic search query optimized for scientific engines
-   - target_engine: one of ["crossref", "arxiv", "pubmed", "web"] based on the subject:
-     * "pubmed" for medical, health, biological, clinical, or pharmacological topics.
-     * "arxiv" for computer science, artificial intelligence, physics, mathematics.
-     * "crossref" for general science, engineering, economics, humanities, peer-reviewed journals.
-     * "web" for recent developments, institutional datasets, or industry reports.
-   - rationale: why this specific angle is critical for an authoritative, comprehensive paper.
-3. Align depth:
-   - "quick": exactly 3 vectors
-   - "standard": exactly 5 vectors
-   - "deep": exactly 7-8 vectors
-4. Always prioritize empirical evidence, experimental data, and counter-perspectives to avoid bias."""
+PLANNER_SYSTEM = """You plan literature searches for a careful researcher.
+
+A finding is trustworthy when it holds from more than one direction, so every plan searches three lanes:
+- "primary": original studies, official documents and data that establish the effect or fact.
+- "independent": replications, reviews, meta-analyses and evaluations by people with no stake in it.
+- "counter": null results, criticisms, limitations, harms and conditions where it fails.
+
+Choose an engine for each search:
+- "openalex": scholarly work in every discipline. The best general choice.
+- "pubmed": medicine, health, psychology and biology.
+- "arxiv": computer science, AI, physics and mathematics preprints.
+- "crossref": books, humanities and older journal articles.
+- "web": official statistics, standards, policy documents, product documentation and recent events.
+
+Write search queries as 3 to 7 plain keywords, always in English because the indexes are.
+Never use quotation marks, AND/OR operators, date ranges or full sentences: they return nothing."""
+
+
+def fallback_vectors(state: AgentState, count: int) -> list[dict]:
+    query = state["query"][:200]
+    scholarly = ENGINES.get(state.get("domain_focus", "general"), "openalex")
+    rows = [
+        ("primary", "Original evidence", query, scholarly),
+        ("independent", "Reviews and replications", f"{query} systematic review", "openalex"),
+        ("counter", "Limits and contrary results", f"{query} limitations criticism", "openalex"),
+        ("independent", "Comparative evaluations", f"{query} comparison evaluation", scholarly),
+        ("primary", "Reports and official data", query, "web"),
+    ]
+    return [
+        {
+            "lane": lane,
+            "title": title,
+            "search_query": search,
+            "target_engine": engine,
+            "rationale": "",
+        }
+        for lane, title, search, engine in rows[: max(3, count)]
+    ]
 
 
 async def planner_node(state: AgentState) -> dict:
-    """Break the research query into actionable, multi-source scientific search tasks."""
-    depth = state.get("depth", "standard")
-    target_count = 3 if depth == "quick" else (8 if depth == "deep" else 5)
+    today = date.today().isoformat()
+    vectors, contract = list(state.get("plan") or []), dict(state.get("contract") or {})
+    approved = bool(vectors)
+    if not approved:
+        count = SEARCHES.get(state.get("depth", "standard"), 5)
+        guidance = state.get("guidance", "")
+        prompt = f"""Question: {state["query"]}
+{f"What the researcher asked you to check: {guidance}" if guidance else ""}
+Today: {today}
+Field: {state.get("domain_focus", "general")}
+Write titles, questions and scope in: {"Bahasa Indonesia" if state.get("language") == "id" else "English"}
 
-    llm = create_llm(
-        provider=state.get("provider"),
-        model=state.get("model"),
-        api_key=state.get("api_key"),
-        auth_type=state.get("auth_type", "api_key"),
-        base_url=state.get("base_url"),
-        temperature=0.1,
-    )
+Plan exactly {count} searches, with at least one in each lane.
+Name 2 to {4 if count < 8 else 5} sub-questions that together answer the question. Each must be answerable from published evidence.
 
-    from datetime import date
-
-    as_of_date = date.today().isoformat()
-
-    prompt = f"""Research Query: "{state["query"]}"
-Current Date (as_of): {as_of_date}
-Depth Level: {depth.upper()} (Target: {target_count} vectors across functional lanes)
-Domain Focus: {state.get("domain_focus", "general")}
-Output Language: {state.get("language", "en")}
-
-You must formulate:
-1. A Bounded Research Contract:
-   - as_of: "{as_of_date}"
-   - decision_context: Clear operational or intellectual context
-   - scope: Specific scope boundary (what is analyzed vs what is excluded)
-   - must_resolve: 2-3 specific empirical sub-questions that must be proved
-   - stop_when: "Evidence ledger contains sufficient primary/independent support or remaining gaps are explicit"
-2. Lane-based Search Vectors:
-   - LANE A (Primary Evidence): First-party docs, foundational papers, direct author formulations.
-   - LANE B (Independent Validation): Independent peer evaluations, benchmark replications, empirical trials.
-   - LANE C (Counter-Evidence & Limitations): Counterexamples, failure modes, trade-offs, and recent freshness checks.
-
-Return ONLY valid JSON matching this schema:
+Return only this JSON:
 {{
   "contract": {{
-    "question": "{state["query"]}",
-    "as_of": "{as_of_date}",
-    "decision_context": "Explanation of what this research informs",
-    "scope": "Clear boundary of analysis",
-    "must_resolve": ["Subquestion 1", "Subquestion 2"],
-    "stop_when": "The comparison is supported or remaining gaps/unknowns are explicit"
+    "question": "the question, restated precisely",
+    "as_of": "{today}",
+    "scope": "one sentence: what is covered and what is left out",
+    "must_resolve": ["sub-question", "sub-question"]
   }},
   "vectors": [
-    {{
-      "lane": "primary | independent | counter",
-      "title": "Concise vector title",
-      "search_query": "specific search terms optimized for academic engines",
-      "target_engine": "crossref | arxiv | pubmed | web",
-      "rationale": "what this specific lane proves or tests"
-    }}
+    {{"lane": "primary", "title": "short title", "search_query": "three to seven keywords", "target_engine": "openalex", "rationale": "what this search would show"}}
   ]
 }}"""
-
-    messages = [
-        SystemMessage(content=PLANNER_SYSTEM),
-        HumanMessage(content=prompt),
-    ]
-
-    tasks = []
-    contract = {
-        "question": state["query"],
-        "as_of": as_of_date,
-        "decision_context": f"Authoritative academic analysis on {state['query']}",
-        "scope": f"Scientific and empirical literature regarding {state['query']}",
-        "must_resolve": [
-            f"Theoretical foundation of {state['query']}",
-            f"Empirical benchmark evidence for {state['query']}",
-        ],
-        "stop_when": "The comparison is supported or remaining gaps/unknowns are explicit",
-    }
-
-    try:
-        response = await llm.ainvoke(messages)
-        parsed = ResearchPlan.model_validate(json_object(response.content))
-        tasks = [vector.model_dump() for vector in parsed.vectors]
-        if parsed.contract:
-            contract = parsed.contract.model_dump(mode="json")
-            contract.update(question=state["query"], as_of=as_of_date)
-    except Exception as e:
-        logger.error("planner_structured_output_failed", error_type=type(e).__name__)
-        # Fallback vectors organized by functional lanes
-        domain = state.get("domain_focus", "general")
-        primary_engine = (
-            "pubmed" if domain == "biomedical" else ("arxiv" if domain == "cs_ai" else "crossref")
-        )
-        tasks = [
-            {
-                "lane": "primary",
-                "title": "Theoretical Foundations & Primary Literature",
-                "search_query": f"{state['query']} foundations literature review",
-                "target_engine": primary_engine,
-                "rationale": "Establish primary foundational definitions and baseline equations",
-            },
-            {
-                "lane": "independent",
-                "title": "Independent Empirical Benchmarks & Evaluations",
-                "search_query": f"{state['query']} empirical evaluation benchmark results",
-                "target_engine": "crossref",
-                "rationale": "Gather independent replication and comparative test metrics",
-            },
-            {
-                "lane": "counter",
-                "title": "Limitations, Counter-Evidence & Freshness",
-                "search_query": f"{state['query']} limitations challenges recent advances",
-                "target_engine": "web",
-                "rationale": "Discover caveats, edge cases, conflicting findings, and recent updates",
-            },
-        ]
-        if target_count >= 5:
-            tasks.extend(
-                [
-                    {
-                        "lane": "independent",
-                        "title": "Comparative Methodology & Architectures",
-                        "search_query": f"{state['query']} comparative analysis approaches",
-                        "target_engine": primary_engine,
-                        "rationale": "Contrast competing methodological paradigms",
-                    },
-                    {
-                        "lane": "primary",
-                        "title": "Real-World Deployment & Case Studies",
-                        "search_query": f"{state['query']} real world implementation case studies",
-                        "target_engine": "web",
-                        "rationale": "Verify practical performance claims in production",
-                    },
-                ]
+        try:
+            plan = await ask_json(
+                create_llm, state, PLANNER_SYSTEM, prompt, ResearchPlan, max_tokens=2500
             )
+            vectors = [vector.model_dump() for vector in plan.vectors]
+            contract = plan.contract.model_dump(mode="json") if plan.contract else {}
+        except ResearchError:
+            raise
+        except Exception as exc:
+            logger.error("planner_structured_output_failed", error_type=type(exc).__name__)
+            vectors = fallback_vectors(state, count)
+        missing = {"primary", "independent", "counter"} - {v["lane"] for v in vectors}
+        vectors += [
+            v for v in fallback_vectors(state, 3) if v["lane"] in missing and len(vectors) < 12
+        ]
+    contract = {"scope": "", **contract, "question": state["query"], "as_of": today}
+    contract["must_resolve"] = contract.get("must_resolve") or [state["query"]]
 
-    step_log = {
-        "node": "planner",
-        "title": "Research Contract & Functional Lanes Formulated",
-        "detail": f"Formulated bounded research contract and {len(tasks)} search lanes (Primary, Independent, Counter-evidence).",
-        "contract": contract,
-        "vectors": tasks,
-    }
-
-    logger.info("planner_done", job_id=state.get("job_id"), tasks_count=len(tasks))
+    lanes = {v["lane"] for v in vectors}
+    logger.info("planner_done", job_id=state.get("job_id"), tasks_count=len(vectors))
     return {
         "contract": contract,
-        "plan": tasks,
+        "plan": vectors,
         "status": "researching",
-        "step_logs": state.get("step_logs", []) + [step_log],
+        "step_logs": state.get("step_logs", [])
+        + [
+            {
+                "node": "planner",
+                "title": "Using your plan" if approved else "Planned the search",
+                "detail": f"{len(contract['must_resolve'])} sub-questions, {len(vectors)} searches in {len(lanes)} lanes.",
+                "contract": contract,
+                "vectors": vectors,
+            }
+        ],
     }

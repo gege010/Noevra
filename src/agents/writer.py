@@ -1,237 +1,233 @@
-"""Academic Writer agent node — synthesizes publication-grade research monographs."""
+"""Writer: answer the question using only what the ledger establishes."""
 
 from __future__ import annotations
+
 import json
 import re
+
 import structlog
-from langchain_core.messages import SystemMessage, HumanMessage
+
+from src.agents.calls import ResearchError, ask, message_text, truncated
 from src.agents.evidence import UNTRUSTED_DATA
-from src.agents.state import AgentState
 from src.agents.llm_factory import create_llm
+from src.agents.references import cited_numbers, format_reference, normalise_citations
+from src.agents.state import AgentState
 
 logger = structlog.get_logger()
 
-WRITER_SYSTEM = """You are a Distinguished Academic Fellow and Senior Scientific Editor.
-Your objective is to author an authoritative, publication-ready Academic Research Monograph based STRICTLY on verified empirical evidence and retrieved literature.
+LENGTHS = {"quick": "350 to 550", "standard": "800 to 1,300", "deep": "1,500 to 2,400"}
+OUTPUT_TOKENS = {"quick": 3000, "standard": 4000, "deep": 6500}
+QUOTE_LIMITS = (420, 260, 150)
 
-Academic Tone and Stylistic Guidelines:
-1. **Conservative, Rigorous, and Educational:**
-   - Avoid sensationalist buzzwords, hyperbole, and speculative puffery.
-   - Employ measured, exact academic terminology (e.g., "empirical data suggests", "statistically significant correlation", "methodological constraints demonstrate").
-   - Balance scholarly depth with didactic clarity so that a domain researcher or technical executive can digest complex nuances.
-2. **Zero Hallucination & Dense Inline Citation:**
-   - Anchor every scientific assertion, benchmark, or historical claim to specific sources using bracketed numeric markers `[1]`, `[2]` even for author-year styles. Use separate markers for each source.
-   - Never invent paper titles, authors, or data points not present in the provided evidence.
-3. **Structured Academic Architecture:**
-   - **# Title** (Scholarly, precise, non-clickbait)
-   - **## Abstract** (Structured: Background, Objectives, Corpus & Methodology, Key Empirical Findings, Epistemic Implications)
-   - **## 1. Introduction & Contextual Background**
-   - **## 2. Theoretical Framework & Methodological Taxonomy**
-   - **## 3. Systematic Literature Review & Evidence Synthesis** (Deep narrative with dense inline citations)
-   - **## 4. Quantitative Synthesis & Comparative Benchmark Table** (Must include at least one detailed Markdown table comparing methodologies, metrics, or performance)
-   - **## 5. Critical Analysis, Contradictions, & Methodological Limitations**
-   - **## 6. Strategic Implications & Future Research Horizons**
-   - End before references. The application appends the bibliography. Cite both sides of every contested finding. Never present stale or unverified claims as facts.
-4. **Language:**
-   - Write in the requested language (English or Bahasa Indonesia) maintaining uncompromising academic formality throughout."""
+WRITER_SYSTEM = """You write research reports for a reader who will act on them and check them.
+
+Rules:
+1. Answer first. The opening section answers the question in two to four sentences, with how sure the evidence allows you to be.
+2. State only what the claim ledger establishes. End every factual sentence with the source numbers behind it, as separate markers: [2][5].
+3. Give the finding, its size, the population or setting, and the kind of study, when the ledger has them.
+   Name the place and population only as that source's own passage or title gives them.
+4. Where a claim is contested, present both sides, cite both, and say what might explain the difference.
+5. Say plainly what the evidence does not settle. Never present an unverified or stale claim as fact.
+6. Use a table only when it compares three or more studies or options on the same terms.
+7. Plain, exact prose in short paragraphs. No hype, no filler, no remarks about the report itself, no bibliography."""
+
+
+def ledger_view(ledger: list[dict], numbers: dict[str, int], limit: int) -> list[dict]:
+    return [
+        {
+            "claim_id": claim.get("claim_id"),
+            "claim": claim.get("claim"),
+            "status": claim.get("status", "unverified"),
+            "sub_question": claim.get("question") or None,
+            "passages": [
+                {
+                    "source": numbers[e["source_id"]],
+                    "stance": e["stance"],
+                    "quote": e.get("passage", "")[:limit],
+                }
+                for e in claim.get("evidence", [])
+                if e.get("stance") in ("supports", "weakens") and e.get("source_id") in numbers
+            ]
+            if claim.get("status") in ("supported", "contested")
+            else [],
+            "open_question": claim.get("open_question") or None,
+            "caveats": claim.get("methodological_caveats") or None,
+        }
+        for claim in ledger
+    ]
+
+
+def opening_problem(draft: str) -> str:
+    """Many readers stop after the answer, so it must be checkable by itself."""
+    opening = re.split(r"(?m)^##\s", draft)[1:2] or [draft]
+    if cited_numbers(opening[0]):
+        return ""
+    return "Its opening answer cites no sources. Keep the text and add [n] markers there too."
+
+
+def citation_problem(draft: str, allowed: set[int], ledger: list[dict]) -> str:
+    """Why a draft cannot be published, in words the model can act on."""
+    cited = cited_numbers(draft)
+    if not cited:
+        return "It cites no sources. Add [n] markers to every factual sentence."
+    if cited - allowed:
+        wrong = ", ".join(map(str, sorted(cited - allowed)))
+        return f"It cites {wrong}, which support nothing in the ledger. Only use {sorted(allowed)}."
+    for claim in ledger:
+        if claim["status"] != "contested":
+            continue
+        sides = {
+            stance: {p["source"] for p in claim["passages"] if p["stance"] == stance}
+            for stance in ("supports", "weakens")
+        }
+        used = [bool(numbers & cited) for numbers in sides.values()]
+        if any(used) and not all(used):
+            return f"It reports only one side of the contested claim {claim['claim_id']}. Cite both sides."
+    return ""
 
 
 async def writer_node(state: AgentState) -> dict:
-    """Synthesize verified sources and evidence matrix into an academic research paper."""
-    query = state.get("query")
-    depth = state.get("depth", "standard")
-    language = state.get("language", "en")
-    citation_style = state.get("citation_style", "ieee")
     sources = state.get("sources", [])
-    evidence_matrix = state.get("evidence_matrix", [])
-    verification_report = state.get("verification_report", {})
-
-    # Build reference mapping
-    ref_list = []
-    for s in sources:
-        authors = s.get("authors", [])
-        author_str = ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
-        if not author_str:
-            author_str = "Anonymous / Institutional Author"
-        year = s.get("published_date", "") or "n.d."
-        doi = s.get("doi", "")
-        url = s.get("url", "")
-        journal = s.get("journal") or s.get("source_type", "Research Publication")
-        ref_list.append(
-            f'{author_str} ({year}). "{s.get("title")}". {journal}. {f"DOI: {doi}" if doi else f"URL: {url}"}'
-        )
-
-    ref_list = [re.sub(r"([\\`*{}\[\]<>|])", r"\\\1", " ".join(ref.split())) for ref in ref_list]
-    ref_list = [f"[{i}] {ref}" for i, ref in enumerate(ref_list, 1)]
-    formatted_refs = "\n".join(ref_list)
-
-    # Word count expectations based on depth
-    word_target = (
-        "1,200 - 1,800 words"
-        if depth == "quick"
-        else ("4,000 - 6,500 words" if depth == "deep" else "2,500 - 4,000 words")
-    )
-
-    contract = state.get("contract", {})
-    # Build compact token-efficient ledger representation to avoid provider TPM exhaustion
+    ledger = state.get("evidence_matrix", [])
+    contract = state.get("contract") or {}
+    depth, indonesian = state.get("depth", "standard"), state.get("language") == "id"
     numbers = {source.get("source_id"): i for i, source in enumerate(sources, 1)}
-    compact_ledger = []
-    for e in evidence_matrix:
-        ev_items = e.get("evidence", [])
-        passages = (
-            [
-                {
-                    "source": numbers.get(ev.get("source_id")),
-                    "stance": ev.get("stance"),
-                    "quote": ev.get("passage", "")[:600],
-                }
-                for ev in ev_items
-                if ev.get("stance") in ("supports", "weakens") and ev.get("source_id") in numbers
-            ]
-            if e.get("status") in ("supported", "contested")
-            else []
-        )
-        compact_ledger.append(
-            {
-                "claim_id": e.get("claim_id"),
-                "claim": e.get("claim"),
-                "status": e.get("status", "unverified"),
-                "passages": passages,
-                "source_indices": e.get("supporting_source_indices", []),
-                "author_year": e.get("primary_author_year"),
-                "open_question": e.get("open_question", ""),
-            }
-        )
-
-    prompt = f"""Topic: "{query}"
-Depth Level: {depth.upper()} (Target Length: {word_target})
-Citation Style: {citation_style.upper()}
-Language: {"Indonesian (Formal Academic)" if language == "id" else "English (Formal Academic)"}
-
-RESEARCH CONTRACT:
-{json.dumps(contract, indent=2)}
-
----
-VERIFIED EVIDENCE LEDGER (Center of Truth — Write ONLY what this ledger supports):
-{json.dumps(compact_ledger, ensure_ascii=False)}
-
----
-AUDIT VERDICT & CONTRADICTIONS:
-{json.dumps(verification_report, indent=2)}
-
----
-BIBLIOGRAPHIC REPOSITORY ({len(sources)} retrieved source records; metadata is not claim verification):
-{formatted_refs}
-
-Authoring Directives (Research Machine Specification):
-1. Include the Research Contract blockquote directly after the Title and before the Abstract.
-2. In Section 3 (Evidence Synthesis), cite claims using bracketed numbers `[N]` directly corresponding to the Bibliographic Repository.
-3. In Section 4, generate an informative Markdown Comparative Benchmark Table comparing key methodologies, empirical metrics, and findings.
-4. In Section 5 (Critical Analysis, Contradictions & Limitations):
-   - Explicitly detail any contested evidence or methodological divergences identified in the Evidence Ledger.
-   - Do NOT silently average conflicting sources: explain where their experimental setups, sample distributions, or assumptions disagree.
-5. In Section 6, explicitly list open questions and what the published evidence DOES NOT settle.
-6. Ensure tone is educational, conservative, rigorous, and fully grounded."""
-
-    available = [ev for row in compact_ledger for ev in row["passages"]]
-    allowed = {ev["source"] for ev in available}
-    required = {
-        ev["source"]
-        for row in compact_ledger
-        if row["status"] == "contested"
-        for ev in row["passages"]
+    references = {
+        i: format_reference(source, state.get("citation_style", "ieee"))
+        for i, source in enumerate(sources, 1)
     }
-    draft = ""
-    if allowed or not verification_report:
-        try:
-            draft = await compose(state, prompt)
-        except RuntimeError:
-            if not available:
-                raise
-            # Keep matched passages when synthesis times out or is rate limited.
-            draft = ""
-    draft = re.split(
-        r"(?im)^#{1,6}\s*(?:7\.?\s*)?(?:references|daftar pustaka|bibliography)\s*$", draft
-    )[0].strip()
-    cited = {int(n) for n in re.findall(r"\[([0-9]{1,6})\]", draft)}
-    fallback = (
-        not cited
-        or not cited <= allowed
-        or not required <= cited
-        or bool(re.search(r"\[\s*\d+(?:\s*[,–-]|\d{6})", draft))
-    )
+    view = ledger_view(ledger, numbers, QUOTE_LIMITS[0])
+    allowed = {p["source"] for claim in view for p in claim["passages"]}
+    questions = contract.get("must_resolve") or []
+    revision = state.get("gap_analysis") if state.get("revision_count") else None
+    opening = "Jawaban" if indonesian else "Answer"
+    disagree = "Di mana sumber berbeda" if indonesian else "Where sources disagree"
+    remaining = "Yang belum terjawab" if indonesian else "What remains open"
+
+    def prompt(level: int) -> str:
+        listed = sorted(allowed) or list(references)
+        records = "\n".join(f"[{i}] {references[i]}" for i in listed)
+        return f"""Question: {state["query"]}
+Length: {LENGTHS.get(depth, LENGTHS["standard"])} words. Shorter is right when the evidence is thin.
+Language: {"Bahasa Indonesia, formal and natural" if indonesian else "English"}
+{f"The researcher asked you to cover: {state['guidance']}" if state.get("guidance") else ""}
+
+Structure, as Markdown:
+# a title that states the finding
+## {opening}   (cite the source numbers here too)
+then one ## section for each sub-question, with a heading that says what was found:
+{chr(10).join(f"- {q}" for q in questions) or "- the question itself"}
+## {disagree}   (only if a claim is contested)
+## {remaining}
+
+Claim ledger:
+{json.dumps(ledger_view(ledger, numbers, QUOTE_LIMITS[level]), ensure_ascii=False)}
+
+Coverage of sub-questions: {json.dumps(state.get("coverage", []), ensure_ascii=False)}
+
+{len(references)} retrieved source records; metadata is not claim verification. Citable numbers:
+{records}
+{f"An earlier draft was reviewed. Fix this: {revision}" if revision else ""}"""
+
+    draft, problem = "", ""
+    if allowed or not state.get("verification_report"):
+        for attempt in range(2):
+            note = f"\n\nYour previous draft was rejected. {problem}" if problem else ""
+            usable = draft if problem and not citation_problem(draft, allowed, view) else ""
+            try:
+                draft = await compose(state, lambda level: prompt(level) + note)
+            except RuntimeError:
+                if not allowed:
+                    raise
+                # Keep matched passages when synthesis times out or is rate limited.
+                draft, problem = usable, "" if usable else "The writing step did not finish."
+                break
+            problem = citation_problem(draft, allowed, view)
+            if problem and usable:
+                draft, problem = usable, ""
+            elif not problem and not attempt:
+                problem = opening_problem(draft)
+            if not problem:
+                break
+    fallback = bool(problem) or not draft
     if fallback:
-        draft = (
-            "# Bukti terbatas\n\nSintesis belum terverifikasi. Perlu pemeriksaan manual."
-            if language == "id"
-            else "# Limited evidence\n\nSynthesis unverified. Human review required."
-        )
-        cited = set()
-        for row in compact_ledger:
-            if not row["passages"]:
-                continue
-            draft += "\n\n## " + row["claim_id"] + " (" + row["status"] + ")"
-            for ev in row["passages"]:
-                quote = re.sub(r"([^\w\s])", r"\\\1", " ".join(ev["quote"].split()))
-                draft += f"\n\n> {ev['stance']} [{ev['source']}] — {quote}"
-                cited.add(ev["source"])
+        draft = evidence_only(state, view, indonesian)
+    cited = sorted(cited_numbers(draft))
     if cited:
-        draft += "\n\n## " + ("Daftar pustaka" if language == "id" else "References")
-        draft += "\n\n" + "\n\n".join(ref_list[i - 1] for i in sorted(cited))
+        draft += "\n\n## " + ("Daftar pustaka" if indonesian else "References")
+        draft += "\n\n" + "\n\n".join(f"[{i}] {references[i]}" for i in cited if i in references)
 
-    step_log = {
-        "node": "writer",
-        "title": "Evidence only" if fallback else "Scholarly Monograph Composed",
-        "detail": "Insufficient evidence or invalid citations. Human review required."
-        if fallback
-        else f"Generated academic monograph ({len(draft.split())} words) with comparative evidence table and citations.",
-        "word_count": len(draft.split()),
-        "citations_indexed": len(cited),
-        "evidence_only": fallback,
-    }
-
-    logger.info("writer_completed", job_id=state.get("job_id"), words=len(draft.split()))
+    words = len(draft.split())
+    logger.info("writer_completed", job_id=state.get("job_id"), words=words)
     return {
         "draft": draft,
         "status": "reviewing",
-        "step_logs": state.get("step_logs", []) + [step_log],
+        "step_logs": state.get("step_logs", [])
+        + [
+            {
+                "node": "writer",
+                "title": "Set out the evidence without a synthesis" if fallback else "Wrote report",
+                "detail": problem or "No claim could be matched to a source passage."
+                if fallback
+                else f"{words:,} words citing {len(cited)} sources.",
+                "word_count": words,
+                "citations_indexed": len(cited),
+                "evidence_only": fallback,
+            }
+        ],
     }
 
 
-async def compose(state, prompt):
-    llm = create_llm(
-        provider=state.get("provider"),
-        model=state.get("model"),
-        api_key=state.get("api_key"),
-        auth_type=state.get("auth_type", "api_key"),
-        base_url=state.get("base_url"),
-        temperature=0.15,
-    )
+def evidence_only(state: AgentState, ledger: list[dict], indonesian: bool) -> str:
+    """What was found, in the sources' words, when no trustworthy synthesis exists."""
+    matched = [claim for claim in ledger if claim["passages"]]
+    if indonesian:
+        draft = "# Bukti terbatas\n\n" + (
+            "Sintesis otomatis tidak lolos pemeriksaan sitasi. Berikut kutipan yang cocok dengan sumbernya, untuk Anda nilai sendiri."
+            if matched
+            else "Tidak ada sumber yang ditemukan memuat bukti langsung untuk pertanyaan ini. Coba pertanyaan yang lebih sempit atau tambah jenis sumber."
+        )
+    else:
+        draft = "# Limited evidence\n\n" + (
+            "The automated synthesis did not pass its citation check. These are the passages that match their sources, for you to weigh."
+            if matched
+            else "No retrieved source contains direct evidence on this question. Try a narrower question or allow more source types."
+        )
+    for claim in matched:
+        draft += "\n\n## " + re.sub(r"([\\`*_\[\]<>|#])", r"\\\1", str(claim["claim"]))
+        for passage in claim["passages"]:
+            quote = re.sub(r"([^\w\s])", r"\\\1", " ".join(passage["quote"].split()))
+            stance = {
+                "supports": "Mendukung" if indonesian else "Supports",
+                "weakens": "Melemahkan" if indonesian else "Weakens",
+            }[passage["stance"]]
+            draft += f"\n\n> {stance} [{passage['source']}]: {quote}"
+    return draft
 
-    messages = [
-        SystemMessage(content=WRITER_SYSTEM + UNTRUSTED_DATA),
-        HumanMessage(content=prompt),
-    ]
 
+async def compose(state: AgentState, prompt) -> str:
     try:
-        response = await llm.ainvoke(messages)
-        metadata = response.response_metadata or {}
-        if (
-            metadata.get("finish_reason") in ("length", "MAX_TOKENS")
-            or metadata.get("stop_reason") == "max_tokens"
-        ):
-            raise RuntimeError("The provider truncated the report before completion.")
-        content = response.content
-        if isinstance(content, list):
-            draft = " ".join(
-                [c.get("text", "") if isinstance(c, dict) else str(c) for c in content]
-            )
-        else:
-            draft = str(content)
+        response = await ask(
+            create_llm,
+            state,
+            WRITER_SYSTEM + UNTRUSTED_DATA,
+            prompt,
+            temperature=0.2,
+            max_tokens=OUTPUT_TOKENS.get(state.get("depth", "standard"), 4000),
+        )
+    except ResearchError:
+        raise
     except Exception as exc:
         logger.error("writer_invocation_failed", error_type=type(exc).__name__)
-        raise RuntimeError("The writing provider did not complete the report.") from None
-    if not draft.strip():
-        raise RuntimeError("The writing provider returned an empty report.")
-
+        raise ResearchError("The writing model did not complete the report.") from None
+    if truncated(response):
+        raise ResearchError("The model stopped before finishing the report. Choose a lower depth.")
+    draft = normalise_citations(message_text(response.content))
+    # The reference list is generated from records, so any model-written one is dropped.
+    draft = re.split(
+        r"(?im)^(?:#{1,6}|\*\*)\s*(?:\d+\.?\s*)?(?:references|daftar pustaka|referensi|bibliography)\b.*$",
+        draft,
+    )[0].strip()
+    if not draft:
+        raise ResearchError("The writing model returned an empty report.")
     return draft

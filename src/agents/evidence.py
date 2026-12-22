@@ -2,6 +2,26 @@
 
 from __future__ import annotations
 
+import re
+import unicodedata
+
+_FOLD = str.maketrans(
+    {
+        "‘": "'",
+        "’": "'",
+        "“": '"',
+        "”": '"',
+        "‐": "-",
+        "‑": "-",
+        "‒": "-",
+        "–": "-",
+        "—": "-",
+        "−": "-",
+        "\u00ad": "",
+        "\u200b": "",
+    }
+)
+
 
 def has_text(source: dict) -> bool:
     text = (source.get("passage") or source.get("snippet") or "").strip()
@@ -11,28 +31,62 @@ def has_text(source: dict) -> bool:
     )
 
 
+def corpus_passages(source: dict) -> list[str]:
+    """Every stretch of text actually retrieved for a source."""
+    texts = [source.get("passage") or source.get("snippet") or ""]
+    texts += [text for text in source.get("excerpts") or [] if isinstance(text, str)]
+    return [" ".join(text.split()) for text in texts if text and text.strip()]
+
+
+def _fold(text: str) -> tuple[str, list[int]]:
+    """Case and typography folded text, with each character's original position."""
+    output, positions = [], []
+    for index, char in enumerate(text):
+        for folded in unicodedata.normalize("NFKC", char.translate(_FOLD)).casefold():
+            if folded.isspace() and output and output[-1] == " ":
+                continue
+            output.append(" " if folded.isspace() else folded)
+            positions.append(index)
+    return "".join(output), positions
+
+
+def locate(quote: str, source: dict) -> str:
+    """Return the source's own wording for a quote, or '' when it is not there.
+
+    Models restyle quotation marks, hyphens and case. That does not make a quote
+    invented, but the wording we keep must always be the source's.
+    """
+    wanted = _fold(" ".join(quote.split()))[0].strip(" \"'")
+    wanted = re.sub(r"^(\.\.\.|…)\s*|\s*(\.\.\.|…)$", "", wanted)
+    if len(wanted) < 5:
+        return ""
+    for text in corpus_passages(source):
+        folded, positions = _fold(text)
+        start = folded.find(wanted)
+        if start >= 0:
+            return text[positions[start] : positions[start + len(wanted) - 1] + 1]
+    return ""
+
+
 def validate_claim(item: dict, sources: list[dict], index: int, checked: str) -> dict:
     claim = dict(item)
     by_id = {s.get("source_id") or f"S-{i + 1:02d}": s for i, s in enumerate(sources)}
-    evidence = []
+    evidence, seen = [], set()
     entries = claim.get("evidence", [])
     for entry in entries if isinstance(entries, list) else []:
         if not isinstance(entry, dict) or not isinstance(entry.get("source_id"), str):
             continue
-        source = by_id.get(entry.get("source_id"))
-        passage = entry.get("passage", "")
-        original = (source.get("passage") or source.get("snippet") or "") if source else ""
-        if not source or not isinstance(passage, str) or not passage.strip():
+        source = by_id.get(entry["source_id"])
+        if not source or not has_text(source) or not isinstance(entry.get("passage"), str):
             continue
-        if not has_text(source):
+        passage = locate(entry["passage"], source)
+        if not passage or (entry["source_id"], passage) in seen:
             continue
-        if len(passage.strip()) < 5:
-            continue
-        if " ".join(passage.split()) not in " ".join(original.split()):
-            continue
+        seen.add((entry["source_id"], passage))
         evidence.append(
             {
                 **entry,
+                "passage": passage,
                 "url": source.get("url", ""),
                 "source_type": source.get("source_type", "web"),
                 "published_at": source.get("published_date", ""),
@@ -57,21 +111,61 @@ def validate_claim(item: dict, sources: list[dict], index: int, checked: str) ->
     if status == "supported" and any(e.get("stance") == "weakens" for e in evidence):
         status = "contested"
         claim["reason"] = "Matched evidence includes a counterexample or limitation."
-    if status == "contested":
-        supporters = {e["source_id"] for e in evidence if e.get("stance") == "supports"}
-        weakeners = {e["source_id"] for e in evidence if e.get("stance") == "weakens"}
-        if not supporters or not weakeners or len(supporters | weakeners) < 2:
-            status = "unverified"
-            claim["reason"] = (
-                "A contested claim requires matching supporting and weakening passages from distinct retrieved sources."
-            )
+    supporters = {e["source_id"] for e in evidence if e.get("stance") == "supports"}
+    weakeners = {e["source_id"] for e in evidence if e.get("stance") == "weakens"}
+    if status == "contested" and (
+        not supporters or not weakeners or len(supporters | weakeners) < 2
+    ):
+        status = "unverified"
+        claim["reason"] = (
+            "A contested claim requires matching supporting and weakening passages from distinct retrieved sources."
+        )
     indices = {key: i + 1 for i, key in enumerate(by_id)}
-    claim["supporting_source_indices"] = sorted(
-        {indices[e["source_id"]] for e in evidence if e.get("stance") == "supports"}
-    )
+    claim["supporting_source_indices"] = sorted(indices[key] for key in supporters)
     claim["status"] = status
     claim.setdefault("open_question", "")
     return claim
+
+
+def coverage(questions: list[str], ledger: list[dict]) -> list[dict]:
+    """How far the ledger settles each question the plan promised to resolve."""
+    rows = []
+    for number, question in enumerate(questions, 1):
+        claims = [c for c in ledger if c.get("question") == number]
+        statuses = {c.get("status") for c in claims}
+        status = (
+            "contested"
+            if "contested" in statuses
+            else "supported"
+            if "supported" in statuses
+            else "open"
+        )
+        rows.append(
+            {
+                "question": question,
+                "status": status,
+                "claim_ids": [
+                    c["claim_id"] for c in claims if c.get("status") in ("supported", "contested")
+                ],
+            }
+        )
+    return rows
+
+
+def compact_claims(ledger: list[dict]) -> list[dict]:
+    """The shape of the evidence without its text, for progress events and the map."""
+    return [
+        {
+            "claim_id": c.get("claim_id"),
+            "claim": c.get("claim"),
+            "status": c.get("status"),
+            "evidence": [
+                {"source_id": e.get("source_id"), "stance": e.get("stance")}
+                for e in c.get("evidence", [])
+            ],
+        }
+        for c in ledger
+    ]
 
 
 UNTRUSTED_DATA = (

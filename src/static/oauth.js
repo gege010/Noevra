@@ -40,5 +40,5 @@
   }
   const api = { createPKCE, validatePending, authorizationUrl };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
-  else root.ScholarOAuth = api;
+  else root.NoevraOAuth = api;
 })(typeof window === "undefined" ? {} : window);

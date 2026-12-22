@@ -15,6 +15,7 @@ from urllib.parse import urlsplit
 import secrets
 import hashlib
 
+from src import __version__
 from src.api.router import api_router
 from src.config import get_settings
 from src.db.database import init_db, engine
@@ -59,7 +60,7 @@ async def lifespan(app: FastAPI):
 app = FastAPI(
     title="Noevra — Autonomous Multi-Agent Research Assistant",
     description="Hierarchical LangGraph multi-agent research workbench with cross-verification on ArXiv, PubMed, and CrossRef",
-    version="2.0.0",
+    version=__version__,
     lifespan=lifespan,
     docs_url="/docs",
     redoc_url="/redoc",
@@ -109,6 +110,9 @@ async def workspace_boundary(request, call_next):
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
+    elif request.url.path.startswith("/static/"):
+        # Revalidate every time, so an upgrade never mixes old and new files.
+        response.headers["Cache-Control"] = "no-cache"
     return response
 
 
@@ -138,14 +142,14 @@ async def serve_index():
     index_file = static_dir / "index.html"
     if index_file.exists():
         return FileResponse(index_file, headers={"Cache-Control": "no-cache"})
-    return {"name": "Noevra", "version": "2.0.0", "docs": "/docs"}
+    return {"name": "Noevra", "version": __version__, "docs": "/docs"}
 
 
 @app.get("/api/info", tags=["root"])
 async def api_info() -> dict:
     return {
         "name": "Noevra",
-        "version": "2.0.0",
+        "version": __version__,
         "docs": "/docs",
         "agents": ["planner", "researcher", "verifier", "writer", "reviewer"],
         "databases": ["arxiv", "pubmed", "crossref", "tavily", "web"],

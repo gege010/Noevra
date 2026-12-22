@@ -1,257 +1,282 @@
-"""Verifier agent node — Fact-checks gathered literature, builds Evidence Ledger, and detects contradictions."""
+"""Verifier: build the claim ledger from exact passages, then decide what is missing."""
 
 from __future__ import annotations
-import json
+
 from datetime import date
+import json
+
 import structlog
-from langchain_core.messages import SystemMessage, HumanMessage
-from src.agents.evidence import UNTRUSTED_DATA
-from src.agents.state import AgentState
-from src.agents.contracts import VerificationOutput, json_object
-from src.agents.evidence import validate_claim
+
+from src.agents.audit import second_reading
+from src.agents.calls import ResearchError, ask_json
+from src.agents.contracts import FollowUp, VerificationOutput
+from src.agents.evidence import (
+    UNTRUSTED_DATA,
+    compact_claims,
+    coverage,
+    has_text,
+    validate_claim,
+)
 from src.agents.llm_factory import create_llm
+from src.agents.reading import excerpt, terms
+from src.agents.state import AgentState
 
 logger = structlog.get_logger()
 
-VERIFIER_SYSTEM = """You are a Principal Scientific Verifier and Research Metrologist.
-Your job is to audit retrieved literature, verify empirical claims against exact source passages, calculate source credibility tiers, and build a structured Evidence Ledger.
+BATCH = 7
+# Rounds of searching each depth may spend before writing with what it has.
+ROUNDS = {"quick": 1, "standard": 2, "deep": 3}
+TEXT_LIMITS = (900, 550, 320)
 
-Rules for Rigorous Research Engineering:
-1. Verify the claim, not the source's reputation:
-   - Does the linked passage say this directly?
-   - Keep claims narrow and testable (e.g. "In benchmark Y, under configuration Z, model X scored higher on task A", not "Model X is better").
-2. Assign Explicit Claim Statuses:
-   - "supported": Linked passage directly proves the claim.
-   - "contested": Credible sources disagree, or a source restricts/limits the claim.
-   - "unverified": The gathered literature does not contain direct, reproducible proof.
-   - "stale": The claim's freshness window expired or newer information supersedes it.
-3. When sources disagree, DO NOT silently average them:
-   - Record the exact disagreement, inspect their dates/methods, and identify the unresolved conflict.
-4. Do not invent fake confidence scores:
-   - Provide a short, honest reason (e.g., "Primary paper establishes theorem; no independent reproduction found in retrieved corpus").
-5. Assign Credibility Tiers:
-   - Tier 1: Peer-Reviewed Journal Articles (Nature, IEEE, Springer, Lancet, ACM) & PubMed clinical studies.
-   - Tier 2: ArXiv scientific preprints with recognized author track records.
-   - Tier 3: Institutional datasets, governmental reports (NIST, WHO, OECD, W3C)."""
+VERIFIER_SYSTEM = """You check what sources actually say. You build a ledger of claims, each tied to exact passages.
+
+Rules:
+1. A claim is one narrow, testable statement that helps answer a sub-question. Keep the population, setting and size of the effect. Never write a claim about what a paper "discusses". Never claim that evidence does not exist because these sources lack it; leave that sub-question open.
+2. Copy each passage word for word from the source text, one sentence or less. A passage that is reworded or shortened with "..." is discarded.
+3. Stance is about the claim: "supports" if the passage backs it, "weakens" if it contradicts it or limits when it holds, otherwise "neutral".
+4. When sources disagree, write one claim and attach passages from both sides with their stances. Never average a disagreement away.
+5. If a source bears on a claim already in the ledger, reuse that claim_id and add the new passage instead of writing a second claim.
+6. Prefer claims that several sources bear on. Ignore sources that are off topic.
+7. "unverified" means the text only hints at it. "stale" means newer evidence replaces it."""
+
+
+def source_view(source: dict, wanted: set[str], limit: int) -> dict:
+    texts = [excerpt(source.get("passage") or source.get("snippet", ""), wanted, limit)]
+    texts += [excerpt(text, wanted, limit // 2) for text in source.get("excerpts") or []]
+    return {
+        "source_id": source["source_id"],
+        "title": source.get("title", "")[:200],
+        "year": str(source.get("published_date", ""))[:4],
+        "lane": source.get("lane", "primary"),
+        "text": texts,
+    }
+
+
+def merge(ledger: list[dict], rows: list, sources: list[dict], today: str) -> list[dict]:
+    """Fold a batch into the ledger: known claims gain evidence, new ones are added."""
+    by_id = {claim["claim_id"]: claim for claim in ledger}
+    by_text = {claim["claim"].casefold(): claim for claim in ledger}
+    for row in rows:
+        if not isinstance(row, dict) or not isinstance(row.get("claim"), str):
+            continue
+        text = " ".join(row["claim"].split())
+        known = by_id.get(str(row.get("claim_id"))) or by_text.get(text.casefold())
+        if not text and not known:
+            continue
+        if known:
+            extra = row.get("evidence") if isinstance(row.get("evidence"), list) else []
+            merged = {**known, "evidence": known["evidence"] + extra, "status": "supported"}
+            merged = validate_claim(merged, sources, ledger.index(known), today)
+            if merged["evidence"]:
+                ledger[ledger.index(known)] = by_id[known["claim_id"]] = merged
+            continue
+        question = row.get("question")
+        claim = validate_claim(
+            {**row, "claim": text, "question": question if isinstance(question, int) else 0},
+            sources,
+            len(ledger),
+            today,
+        )
+        ledger.append(claim)
+        by_text[text.casefold()] = claim
+    return ledger
+
+
+def unread_ledger(sources: list[dict], today: str) -> list[dict]:
+    """Records for a failed check: every one explicitly unverified."""
+    return [
+        {
+            "claim_id": f"C-{index:02d}",
+            "claim": source.get("title", ""),
+            "status": "unverified",
+            "evidence": [],
+            "last_checked": today,
+            "open_question": "",
+            "reason": "The evidence check did not complete, so nothing here is confirmed.",
+            "supporting_source_indices": [],
+            "question": 0,
+        }
+        for index, source in enumerate(sources[:8], 1)
+    ]
 
 
 async def verifier_node(state: AgentState) -> dict:
-    """Validate sources and compile a structured Evidence Ledger."""
-    sources = state.get("sources", [])
-    current_date = date.today().isoformat()
-
+    today = date.today().isoformat()
+    sources = [
+        {**s, "source_id": s.get("source_id") or f"S-{i:02d}"}
+        for i, s in enumerate(state.get("sources", []), 1)
+    ]
     if not sources:
-        logger.warning("verifier_no_sources", job_id=state.get("job_id"))
         return {
             "evidence_matrix": [],
-            "verification_report": {"status": "insufficient_sources", "verified_count": 0},
+            "verification_report": {"status": "insufficient_sources", "supported_count": 0},
             "unverified_claims": [],
             "contested_claims": [],
             "status": "writing",
         }
+    contract = state.get("contract") or {}
+    questions = contract.get("must_resolve") or [state["query"]]
+    wanted = terms(" ".join([state["query"], *questions]))
+    ledger = [dict(claim) for claim in state.get("evidence_matrix", []) if claim.get("evidence")]
+    checked = {
+        source_id
+        for log in state.get("step_logs", [])
+        if log.get("node") == "verifier"
+        for source_id in log.get("checked", [])
+    }
+    pending = [s for s in sources if s["source_id"] not in checked]
+    # A title alone can never support a claim, so do not spend model calls on it.
+    pending = [s for s in pending if has_text(s)] or pending[:BATCH]
+    batches = [pending[i : i + BATCH] for i in range(0, len(pending), BATCH)]
 
-    # Prepare summary of gathered sources for LLM verification
-    source_summaries = []
-    for idx, s in enumerate(sources[:20]):
-        source_id = s.get("source_id") or f"S-{idx + 1:02d}"
-        source_summaries.append(
-            {
-                "source_id": source_id,
-                "index": idx + 1,
-                "title": s.get("title", ""),
-                "authors": s.get("authors", [])[:3],
-                "year": s.get("published_date", ""),
-                "publisher": s.get("journal", s.get("source_type", "web")),
-                "doi": s.get("doi", ""),
-                "url": s.get("url", ""),
-                "source_type": s.get("source_type", "web"),
-                "passage": (s.get("passage") or s.get("snippet", ""))[:600],
-            }
-        )
+    follow_ups, contradictions, read, failure = [], [], [], None
+    for batch in batches:
 
-    llm = create_llm(
-        provider=state.get("provider"),
-        model=state.get("model"),
-        api_key=state.get("api_key"),
-        auth_type=state.get("auth_type", "api_key"),
-        base_url=state.get("base_url"),
-        temperature=0.1,
-    )
+        def prompt(level: int) -> str:
+            view = [source_view(s, wanted, TEXT_LIMITS[level]) for s in batch]
+            known = [
+                {"claim_id": c["claim_id"], "claim": c["claim"], "status": c["status"]}
+                for c in ledger
+            ]
+            numbered = "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
+            return f"""Question: {state["query"]}
+Sub-questions:
+{numbered}
 
-    prompt = f"""Research Query: "{state["query"]}"
-Investigation Date (as_of): {current_date}
-Language: {state.get("language", "en")}
+Ledger so far: {json.dumps(known, ensure_ascii=False) if known else "empty"}
 
-Analyze the following retrieved sources and compile a rigorous Evidence Ledger:
-{json.dumps(source_summaries, ensure_ascii=False)}
+Sources to check:
+{json.dumps(view, ensure_ascii=False)}
 
-Return ONLY valid JSON matching this schema:
+Write claims in {"Bahasa Indonesia" if state.get("language") == "id" else "English"}; passages stay in the source's language.
+Return only this JSON, with at most 6 claims:
 {{
-  "credibility_overview": {{
-    "tier_1_peer_reviewed_count": 0,
-    "tier_2_preprints_count": 0,
-    "tier_3_institutional_count": 0,
-    "verification_verdict": "string summarizing evidentiary strength"
-  }},
   "evidence_ledger": [
     {{
-      "claim_id": "C-01",
-      "claim": "Specific, narrow, testable proposition",
+      "claim_id": "an id from the ledger when adding evidence to it, otherwise empty",
+      "claim": "one narrow, testable statement",
+      "question": 1,
       "status": "supported | contested | unverified | stale",
-      "evidence": [
-        {{
-          "source_id": "S-01",
-          "url": "https://...",
-          "publisher": "Journal or Organization",
-          "source_type": "journal | arxiv | pubmed | web",
-          "published_at": "2024",
-          "accessed_at": "{current_date}",
-          "passage": "Exact supporting or weakening passage excerpt",
-          "stance": "supports | weakens | neutral"
-        }}
-      ],
-      "last_checked": "{current_date}",
-      "open_question": "What remains unsettled or unproven, or empty string",
-      "reason": "Brief operational reason explaining evidence strength",
-      "supporting_source_indices": [1],
-      "primary_author_year": "Author et al., 2024",
-      "credibility_tier": 1,
-      "methodological_caveats": "Caveats, sample limits, or edge cases"
+      "evidence": [{{"source_id": "{batch[0]["source_id"]}", "passage": "exact words from its text", "stance": "supports | weakens | neutral"}}],
+      "open_question": "what this evidence leaves unsettled, or empty",
+      "methodological_caveats": "design or sample limits, or empty"
     }}
   ],
-  "cross_study_contradictions": [
-    {{
-      "conflict": "Summary of specific contradiction between studies",
-      "conflicting_sources": ["S-01", "S-02"],
-      "methodological_divergence": "Why their findings differ (e.g. different dataset, sample size, hyperparameter)"
-    }}
-  ]
+  "cross_study_contradictions": [{{"conflict": "what disagrees", "methodological_divergence": "why the studies may differ"}}],
+  "follow_ups": [{{"question": 1, "search_query": "3 to 7 English keywords that could settle a sub-question still open", "target_engine": "openalex | pubmed | arxiv | crossref | web"}}]
 }}"""
 
-    messages = [
-        SystemMessage(content=VERIFIER_SYSTEM + UNTRUSTED_DATA),
-        HumanMessage(content=prompt),
-    ]
-
-    evidence_matrix = []
-    verification_report = {}
-    unverified_claims = []
-    contested_claims = []
-
-    try:
-        response = await llm.ainvoke(messages)
-        parsed = VerificationOutput.model_validate(json_object(response.content)).model_dump()
-        raw_ledger = parsed["evidence_ledger"]
-
-        for idx, item in enumerate(raw_ledger):
-            if not isinstance(item, dict):
-                continue
-            if not isinstance(item.get("claim"), str) or not item["claim"].strip():
-                continue
-            item = validate_claim(item, sources[:20], idx, current_date)
-            # Categorize unverified / contested
-            if item.get("status") == "unverified":
-                unverified_claims.append(item)
-            elif item.get("status") == "contested":
-                contested_claims.append(item)
-
-            evidence_matrix.append(item)
-
-        contradictions = parsed.get("cross_study_contradictions", [])
-        verification_report = {
-            "credibility_overview": parsed.get("credibility_overview", {}),
-            "cross_study_contradictions": contradictions,
-            "sources_reviewed": len(source_summaries),
-            "sources_retrieved": len(sources),
-            "verified_claims_count": sum(e.get("status") == "supported" for e in evidence_matrix),
-            "supported_count": sum(1 for e in evidence_matrix if e.get("status") == "supported"),
-            "contested_count": len(contested_claims),
-            "unverified_count": len(unverified_claims),
-        }
-    except Exception as e:
-        logger.error("verifier_analysis_failed", error_type=type(e).__name__)
-        evidence_matrix, unverified_claims, contested_claims = [], [], []
-        # Build explicitly unverified records; a partial failed parse is discarded.
-        for idx, s in enumerate(sources[:8]):
-            tier = (
-                1
-                if s.get("source_type") in ("journal", "pubmed")
-                else (2 if s.get("source_type") == "arxiv" else 3)
+        try:
+            result = await ask_json(
+                create_llm,
+                state,
+                VERIFIER_SYSTEM + UNTRUSTED_DATA,
+                prompt,
+                VerificationOutput,
+                max_tokens=4000,
             )
-            authors = s.get("authors", [])
-            auth_str = (
-                (authors[0] + " et al.")
-                if len(authors) > 1
-                else (authors[0] if authors else "Researchers")
-            )
-            year = s.get("published_date", "2024")
-            src_id = s.get("source_id") or f"S-{idx + 1:02d}"
-            passage = (s.get("passage") or s.get("snippet", ""))[:500]
+        except ResearchError as exc:
+            # Keep what earlier batches established rather than losing the run.
+            failure = exc
+            break
+        except Exception as exc:
+            logger.error("verifier_analysis_failed", error_type=type(exc).__name__)
+            continue
+        ledger = merge(ledger, result.evidence_ledger, sources, today)
+        follow_ups += result.follow_ups
+        contradictions += result.cross_study_contradictions
+        read += [s["source_id"] for s in batch]
+    if failure and not any(c["status"] in ("supported", "contested") for c in ledger):
+        raise failure
+    if not read and not ledger:
+        ledger = unread_ledger(sources, today)
 
-            item = {
-                "claim_id": f"C-{idx + 1:02d}",
-                "claim": s.get("title", ""),
-                "status": "unverified",
-                "evidence": [
-                    {
-                        "source_id": src_id,
-                        "url": s.get("url", ""),
-                        "publisher": s.get("journal", s.get("source_type", "web")),
-                        "source_type": s.get("source_type", "web"),
-                        "published_at": year,
-                        "accessed_at": current_date,
-                        "passage": passage,
-                        "stance": "neutral",
-                    }
-                ],
-                "last_checked": current_date,
-                "open_question": "",
-                "reason": "Verifier failed; source metadata does not establish a claim.",
-                "supporting_source_indices": [],
-                "primary_author_year": f"{auth_str}, {year}",
-                "quantitative_metric": passage[:120],
-                "credibility_tier": tier,
-                "methodological_caveats": "Not independently verified",
-            }
-            evidence_matrix.append(item)
-            unverified_claims.append(item)
+    reread = False
+    if read and not failure:
+        ledger, reread = await second_reading(state, ledger, sources, today)
+    covered = coverage(questions, ledger)
+    open_questions = {i for i, row in enumerate(covered, 1) if row["status"] == "open"}
+    rounds = min(ROUNDS.get(state.get("depth", "standard"), 2), state.get("max_iterations", 1))
+    next_searches = []
+    if (
+        read
+        and not failure
+        and open_questions
+        and state.get("current_iteration", 0) < rounds
+        and len(sources) < state.get("sources_limit", 20)
+    ):
+        next_searches = plan_follow_ups(state, questions, open_questions, follow_ups)
 
-        verification_report = {
-            "credibility_overview": {
-                "tier_1_peer_reviewed_count": sum(
-                    1 for s in sources if s.get("source_type") in ("journal", "pubmed")
-                ),
-                "tier_2_preprints_count": sum(
-                    1 for s in sources if s.get("source_type") == "arxiv"
-                ),
-                "tier_3_institutional_count": sum(
-                    1 for s in sources if s.get("source_type") not in ("journal", "pubmed", "arxiv")
-                ),
-                "verification_verdict": "Verification unavailable; all fallback claims remain unverified",
-            },
-            "cross_study_contradictions": [],
-            "sources_reviewed": len(source_summaries),
-            "sources_retrieved": len(sources),
-            "verified_claims_count": sum(e.get("status") == "supported" for e in evidence_matrix),
-            "supported_count": 0,
-            "contested_count": 0,
-            "unverified_count": len(unverified_claims),
-        }
-
-    step_log = {
-        "node": "verifier",
-        "title": "Evidence ledger compiled",
-        "detail": f"Presented {len(source_summaries)} of {len(sources)} retrieved sources for automated review. Recorded {len(evidence_matrix)} claims ({verification_report.get('supported_count', 0)} supported, {len(contested_claims)} contested, {len(unverified_claims)} unverified).",
-        "credibility": verification_report.get("credibility_overview", {}),
-        "evidence_preview": evidence_matrix[:3],
-    }
-
-    logger.info("verifier_done", job_id=state.get("job_id"), claims_verified=len(evidence_matrix))
+    unverified = [c for c in ledger if c["status"] == "unverified"]
+    contested = [c for c in ledger if c["status"] == "contested"]
+    supported = sum(c["status"] == "supported" for c in ledger)
+    logger.info("verifier_done", job_id=state.get("job_id"), claims=len(ledger))
+    settled = len(questions) - len(open_questions)
     return {
-        "evidence_matrix": evidence_matrix,
-        "verification_report": verification_report,
-        "unverified_claims": unverified_claims,
-        "contested_claims": contested_claims,
-        "status": "writing",
-        "step_logs": state.get("step_logs", []) + [step_log],
+        "evidence_matrix": ledger,
+        "coverage": covered,
+        "follow_ups": next_searches,
+        "verification_report": {
+            "cross_study_contradictions": contradictions[:12],
+            "sources_reviewed": len(checked | set(read)),
+            "sources_retrieved": len(sources),
+            "supported_count": supported,
+            "contested_count": len(contested),
+            "unverified_count": len(unverified),
+            "second_reading": reread,
+        },
+        "unverified_claims": unverified,
+        "contested_claims": contested,
+        "status": "researching" if next_searches else "writing",
+        "step_logs": state.get("step_logs", [])
+        + [
+            {
+                "node": "verifier",
+                "title": "Checked claims against passages",
+                "detail": f"{supported} supported, {len(contested)} contested, {len(unverified)} unverified. Evidence reaches {settled} of {len(questions)} sub-questions."
+                + ("" if reread else " The second reading of each claim did not finish.")
+                + (" Searching again for the rest." if next_searches else ""),
+                "second_reading": reread,
+                "checked": read,
+                "claims": compact_claims(ledger),
+                "coverage": covered,
+            }
+        ],
     }
+
+
+def plan_follow_ups(
+    state: AgentState, questions: list[str], open_questions: set[int], suggested: list
+) -> list[dict]:
+    """Searches for the open sub-questions only, never one that already ran."""
+    done = {
+        " ".join(str(v.get("search_query", "")).casefold().split())
+        for log in state.get("step_logs", [])
+        for v in log.get("vectors") or []
+    }
+    rows, answered = [], set()
+    for item in suggested:
+        try:
+            search = FollowUp.model_validate(item)
+        except ValueError:
+            continue
+        query = " ".join(search.search_query.split())
+        if search.question not in open_questions or query.casefold() in done:
+            continue
+        done.add(query.casefold())
+        answered.add(search.question)
+        rows.append((search.question, query, search.target_engine))
+    for number in sorted(open_questions - answered):
+        query = " ".join(questions[number - 1].split()[:14])
+        if query.casefold() not in done:
+            rows.append((number, query, "openalex"))
+    return [
+        {
+            "lane": "independent",
+            "title": questions[number - 1],
+            "search_query": query,
+            "target_engine": engine,
+            "rationale": "Still open after the first round of evidence.",
+        }
+        for number, query, engine in rows[:4]
+    ]

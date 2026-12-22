@@ -2,16 +2,27 @@
 
 from __future__ import annotations
 import asyncio
+from functools import lru_cache
 from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
+from src.agents.calls import ResearchError, notifier
 from src.agents.state import default_state
 from src.repositories.job_repository import JobRepository
-from src.services.report_service import ReportService
 from src.config import get_settings
 
 logger = structlog.get_logger()
 settings = get_settings()
+
+# What each saved status means to someone watching the run.
+STEPS = {
+    "queued": "Waiting for a free slot",
+    "planning": "Planning the search",
+    "researching": "Searching and reading sources",
+    "verifying": "Checking claims against passages",
+    "writing": "Writing the report",
+    "reviewing": "Reviewing the draft",
+}
 
 # In-memory pub/sub queues for live SSE streaming to web clients
 _job_event_queues: dict[str, list[asyncio.Queue]] = {}
@@ -47,11 +58,30 @@ async def broadcast_event(job_id: str, event: dict[str, Any]) -> None:
             pass
 
 
+@lru_cache
+def trace_client():
+    """One client for the process, authenticated with the key from this workspace's .env."""
+    from langsmith import Client
+
+    return Client(api_key=get_settings().langsmith_api_key)
+
+
+def tracing(allowed: bool):
+    """Trace only when it was switched on and has a key; never with a tab-supplied secret."""
+    from langsmith import tracing_context
+
+    settings = get_settings()
+    if not (allowed and settings.langsmith_tracing and settings.langsmith_api_key):
+        return tracing_context(enabled=False)
+    return tracing_context(
+        enabled=True, client=trace_client(), project_name=settings.langsmith_project
+    )
+
+
 class ResearchService:
     def __init__(self, db: AsyncSession):
         self._db = db
         self._repo = JobRepository(db)
-        self._report_service = ReportService()
 
     async def create_job(self, **kwargs) -> None:
         await self._repo.create(**kwargs)
@@ -61,6 +91,9 @@ class ResearchService:
 
     async def list_recent(self, limit: int = 25):
         return await self._repo.list_recent(limit=limit)
+
+    async def delete_job(self, job_id: str) -> bool:
+        return await self._repo.delete(job_id)
 
     async def cancel_job(self, job_id: str) -> bool:
         from src.services.job_runtime import runtime
@@ -87,8 +120,10 @@ class ResearchService:
         include_web: bool = True,
         sources_limit: int = 20,
         auth_type: str = "api_key",
+        guidance: str = "",
+        plan: dict | None = None,
     ) -> None:
-        """Execute the multi-agent research pipeline with real-time telemetry."""
+        """Run the research graph, saving and broadcasting each step as it finishes."""
         job = await self._repo.get(job_id)
         if not job:
             logger.error("job_not_found", job_id=job_id)
@@ -116,8 +151,7 @@ class ResearchService:
                 {
                     "type": "status",
                     "status": "planning",
-                    "pct": 10,
-                    "step": "Formulating scientific search vectors",
+                    "step": STEPS["planning"],
                 },
             )
 
@@ -137,61 +171,44 @@ class ResearchService:
                 max_iterations=max_iterations,
                 sources_limit=sources_limit,
                 auth_type=auth_type,
+                guidance=guidance,
+                plan=plan,
             )
 
             from src.agents.supervisor import get_supervisor_graph
 
             graph = get_supervisor_graph()
 
-            # Execute graph nodes with progress broadcasting
             async def run_graph():
                 current_state = state
                 async for output in graph.astream(
-                    current_state, config={"recursion_limit": max_iterations * 4 + 5}
+                    current_state, config={"recursion_limit": max_iterations * 4 + 10}
                 ):
                     for node_name, node_output in output.items():
                         logger.info("node_executed", node=node_name, job_id=job_id)
-                        progress_map = {
-                            "planner": (25, "Research vectors created", "researching"),
-                            "researcher": (50, "Academic & web evidence gathered", "verifying"),
-                            "verifier": (70, "Empirical data & citations verified", "writing"),
-                            "writer": (90, "Scholarly monograph synthesized", "reviewing"),
-                            "reviewer": (95, "Peer review critique completed", "reviewing"),
-                        }
-                        pct, desc, next_status = progress_map.get(
-                            node_name, (50, f"Completed {node_name}", "working")
+                        current_state.update(node_output)
+                        next_status = node_output.get("status", "")
+                        logs = node_output.get("step_logs") or []
+                        await self._repo.update_progress(
+                            job_id, next_status if next_status in STEPS else None, logs or None
                         )
-                        await self._repo.update_status(
-                            job_id,
-                            (
-                                "researching"
-                                if node_output.get("status") == "researching"
-                                else next_status
-                            ),
-                        )
-
-                        # Extract latest step log from output
-                        logs = node_output.get("step_logs", [])
-                        latest_log = logs[-1] if logs else {}
-
                         await broadcast_event(
                             job_id,
                             {
                                 "type": "node_complete",
                                 "node": node_name,
-                                "pct": pct,
-                                "step": desc,
-                                "log": latest_log,
-                                "sources_count": len(node_output.get("sources", [])),
+                                "status": next_status,
+                                "step": STEPS.get(next_status, "Saving the report"),
+                                "log": logs[-1] if logs else {},
                             },
                         )
-                        current_state.update(node_output)
                 return current_state
 
-            from langsmith import tracing_context
+            async def relay(event: dict) -> None:
+                await broadcast_event(job_id, event)
 
-            # Tab-supplied secrets must never be serialized into graph traces.
-            with tracing_context(enabled=settings.langsmith_tracing and not bool(api_key)):
+            notifier.set(relay)
+            with tracing(allowed=not api_key):
                 final_state = await asyncio.wait_for(
                     run_graph(), timeout=settings.research_timeout_seconds
                 )
@@ -227,11 +244,7 @@ class ResearchService:
                     "job_id": job_id,
                     "status": "done",
                     "pct": 100,
-                    "step": "Academic Research Monograph Ready",
-                    "draft": draft,
-                    "sources": sources_json,
-                    "evidence_matrix": evidence_matrix,
-                    "step_logs": step_logs,
+                    "step": "Report ready",
                 },
             )
 
@@ -244,8 +257,10 @@ class ResearchService:
         except Exception as exc:
             logger.error("research_pipeline_failed", job_id=job_id, error_type=type(exc).__name__)
             message = (
-                "Research exceeded its time budget. Try a smaller scope."
+                "This investigation ran out of time. Try the quick depth or a narrower question."
                 if isinstance(exc, asyncio.TimeoutError)
+                else str(exc)
+                if isinstance(exc, ResearchError)
                 else "Research could not complete. Check the provider connection, model permissions, and source availability before retrying."
             )
             await self._repo.update_error(job_id, message)

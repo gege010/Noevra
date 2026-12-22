@@ -36,15 +36,15 @@ jobs:
         run: python -m src --check
       - name: Lint and compile
         run: |
-          python -m ruff check src tests run.py
-          python -m ruff format --check src tests run.py
-          python -m compileall -q src tests run.py
+          python -m ruff check src tests scripts run.py
+          python -m ruff format --check src tests scripts run.py
+          python -m compileall -q src tests scripts run.py
       - name: Test with isolated storage and blocked provider network
         run: python -m pytest tests/unit --cov=src --cov-report=xml
       - uses: actions/setup-node@v4
         with:
           node-version: "22"
       - name: Test browser utilities
-        run: node --test tests/oauth-client.test.cjs tests/provider-picker.test.cjs tests/ui-renderer.test.cjs
+        run: node --test tests/evidence-map.test.cjs tests/oauth-client.test.cjs tests/provider-picker.test.cjs tests/ui-renderer.test.cjs
       - name: Build installable package
         run: python -m pip wheel --no-deps --wheel-dir dist .
