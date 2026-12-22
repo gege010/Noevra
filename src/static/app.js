@@ -144,6 +144,8 @@ function newResearch() {
   state.report = null;
   state.query = "";
   $("queryInput").value = "";
+  $("deskPlan").value = "";
+  saveBrief();
   $("queryInput").removeAttribute("aria-invalid");
   $("formError").hidden = true;
   window.ScholarWorkspace?.applyDefaults();
@@ -348,10 +350,13 @@ async function startResearch(event) {
   event.preventDefault();
   if (state.running) return;
   saveConnection();
-  const query = $("queryInput").value.trim();
+  const question = $("queryInput").value.trim();
+  const plan = $("deskPlan").value.trim();
+  const query = question + (plan ? "\n\nResearch plan: " + plan : "");
   let error = "";
-  if (query.length < 3)
+  if (question.length < 3)
     error = "Add a research question with at least three characters.";
+  else if (query.length > 1500) error = "Shorten the question and plan to 1,500 characters combined.";
   else if (!$("includeAcademic").checked && !$("includeWeb").checked)
     error =
       "Choose academic literature, the open web, or both in research preferences.";
@@ -360,7 +365,7 @@ async function startResearch(event) {
   if (error) {
     $("formError").textContent = error;
     $("formError").hidden = false;
-    if (query.length < 3) $("queryInput").setAttribute("aria-invalid", "true");
+    if (question.length < 3) $("queryInput").setAttribute("aria-invalid", "true");
     else $("queryInput").removeAttribute("aria-invalid");
     if (
       !state.model ||
@@ -401,6 +406,7 @@ async function startResearch(event) {
       }),
     });
     state.jobId = job.job_id;
+    saveBrief(true);
     logActivity(
       "Research started",
       "Your question has entered the research workflow.",
@@ -695,7 +701,7 @@ function displayReport(data, reportJobId = state.jobId) {
   };
   const report = state.report;
   const title =
-    report.query ||
+    report.query?.split("\n\nResearch plan: ")[0] ||
     state.query ||
     report.report_markdown.match(/^#\s+(.+)$/m)?.[1] ||
     "Research report";
@@ -716,8 +722,14 @@ function displayReport(data, reportJobId = state.jobId) {
     .reverse()
     .find((l) => l.node === "reviewer");
   const score = review?.critique?.overall_score ?? review?.score;
+  $("deskWarning")?.remove();
   $("reportStats").innerHTML =
-    `<span>${words.toLocaleString()} words</span><span>${report.sources.length} sources</span><span>${report.evidence_matrix.length} evidence claims</span>${typeof score === "number" && Number.isFinite(score) && review?.critique?.verdict !== "UNAVAILABLE" ? `<span>Automated review ${esc(score)}/10</span>` : ""}`;
+    `<span>${words.toLocaleString()} words</span><span>${report.sources.length} source${report.sources.length === 1 ? "" : "s"}</span><span>${report.evidence_matrix.length} claim${report.evidence_matrix.length === 1 ? "" : "s"}</span>${typeof score === "number" && Number.isFinite(score) && review?.critique?.verdict !== "UNAVAILABLE" ? `<span>Automated review ${esc(score)}/10</span>` : ""}`;
+  if (!report.evidence_matrix.some(claim => claim.status === "supported" &&
+    claim.evidence?.some(e => e.passage && e.source_id &&
+      report.sources.some(source => source.source_id === e.source_id)))) {
+    $("reportStats").insertAdjacentHTML("afterend", '<p id="deskWarning">Limited evidence · No supported claim has both a recorded passage and a matching source. Check originals before citing.</p>');
+  }
   $("evidenceCount").textContent = report.evidence_matrix.length;
   $("sourceCount").textContent = report.sources.length;
   let markdown = report.report_markdown.replace(/^#\s+[^\n]+\n+/, "");
@@ -749,11 +761,12 @@ function displayReport(data, reportJobId = state.jobId) {
   renderSources();
   renderProcess();
   window.ScholarWorkspace?.setupReportNavigation();
-  setReportTab("Document");
+  setReportTab(document.querySelector('[name="entry"]:checked')?.value || "Document");
   showView("report");
   window.ScholarWorkspace?.updateReportNavigation();
 }
 function setReportTab(name, focus = false) {
+  if (name === "Notes") renderNotebook();
   for (const tab of document.querySelectorAll("[data-tab]")) {
     const selected = tab.dataset.tab === name;
     tab.setAttribute("aria-selected", String(selected));
@@ -779,13 +792,13 @@ function renderEvidence() {
           const passages = (claim.evidence || [])
             .map((e) => {
               const source = state.report.sources.find(
-                (s) => s.source_id === e.source_id,
+                (s) => e.source_id && s.source_id === e.source_id,
               );
               const link = sourceUrl(source || e);
-              return `<blockquote>${esc(e.passage || "No passage recorded.")}<cite>${esc(e.source_id || "Source")} · ${esc(e.publisher || source?.journal || "Publisher not recorded")}${e.stance ? ` · ${esc(e.stance)}` : ""}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">Original source${icons("external")}</a>` : ""}</cite></blockquote>`;
+              return `<blockquote>${esc(e.passage || "No passage recorded.")}<cite>${esc(e.source_id || "Source")} · ${esc(e.publisher || source?.journal || "Publisher not recorded")}${e.stance ? ` · ${esc(e.stance)}` : ""}${link ? `<a href="${esc(link)}" target="_blank" rel="noopener noreferrer">Original source${icons("external")}</a>` : ""}</cite>${source ? `<details class="desk-reference"><summary>${esc(source.title || "Source details")}</summary><p>${esc(source.abstract || source.snippet || source.doi || "No abstract recorded.")}</p><button data-citation="${state.report.sources.indexOf(source) + 1}">View source &amp; notes</button></details>` : ""}</blockquote>`;
             })
             .join("");
-          return `<article class="evidence-item"><div class="evidence-top"><span>${esc(claim.claim_id || `C-${i + 1}`)}</span><span class="claim-status ${status}">${status[0].toUpperCase() + status.slice(1)}</span>${claim.last_checked ? `<span>Checked ${esc(claim.last_checked)}</span>` : ""}</div><h3>${esc(claim.claim)}</h3>${passages || '<p class="evidence-explanation">No source passage was recorded for this claim.</p>'}${claim.reason ? `<p class="evidence-explanation"><strong>Why this status:</strong> ${esc(claim.reason)}</p>` : ""}${claim.open_question ? `<p class="evidence-explanation"><strong>Still open:</strong> ${esc(claim.open_question)}</p>` : ""}${claim.methodological_caveats ? `<p class="evidence-explanation"><strong>Limitations:</strong> ${esc(claim.methodological_caveats)}</p>` : ""}</article>`;
+          return `<article class="evidence-item" id="claim-${state.report.evidence_matrix.indexOf(claim)}"><div class="evidence-top"><span>${esc(claim.claim_id || `C-${i + 1}`)}</span><span class="claim-status ${status}">${status[0].toUpperCase() + status.slice(1)}</span>${claim.last_checked ? `<span>Checked ${esc(claim.last_checked)}</span>` : ""}</div><h3>${esc(claim.claim)}</h3>${passages || '<p class="evidence-explanation">No source passage was recorded for this claim.</p>'}${claim.reason ? `<p class="evidence-explanation"><strong>Why this status:</strong> ${esc(claim.reason)}</p>` : ""}${claim.open_question ? `<p class="evidence-explanation"><strong>Still open:</strong> ${esc(claim.open_question)}</p>` : ""}${claim.methodological_caveats ? `<p class="evidence-explanation"><strong>Limitations:</strong> ${esc(claim.methodological_caveats)}</p>` : ""}${deskField("claim", state.report.evidence_matrix.indexOf(claim))}</article>`;
         })
         .join("")
     : emptyState(
@@ -809,7 +822,7 @@ function renderSources() {
     ? rows
         .map(({ source: s, index }) => {
           const url = sourceUrl(s);
-          return `<article class="source-item" id="source-${index + 1}"><span class="source-number">[${index + 1}]</span><div class="source-item-body"><h3>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || "Untitled source")}${icons("external")}</a>` : esc(s.title || "Untitled source")}</h3><p>${esc((s.authors || []).slice(0, 4).join(", ") || "Author not recorded")}${s.published_date ? ` · ${esc(s.published_date)}` : ""}${s.journal ? ` · ${esc(s.journal)}` : ""}${s.doi ? `<br>DOI: ${esc(s.doi)}` : ""}</p>${s.snippet || s.abstract ? `<p class="source-snippet">${esc(String(s.snippet || s.abstract).slice(0, 700))}</p>` : ""}<span class="source-type">${esc(s.source_type || "Source")}${s.accessed_at ? ` · Accessed ${esc(s.accessed_at)}` : ""}</span></div></article>`;
+          return `<article class="source-item" id="source-${index + 1}"><span class="source-number">[${index + 1}]</span><div class="source-item-body"><h3>${url ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(s.title || "Untitled source")}${icons("external")}</a>` : esc(s.title || "Untitled source")}</h3><p>${esc((s.authors || []).slice(0, 4).join(", ") || "Author not recorded")}${s.published_date ? ` · ${esc(s.published_date)}` : ""}${s.journal ? ` · ${esc(s.journal)}` : ""}${s.doi ? `<br>DOI: ${esc(s.doi)}` : ""}</p>${s.snippet || s.abstract ? `<p class="source-snippet">${esc(String(s.snippet || s.abstract).slice(0, 700))}</p>` : ""}<span class="source-type">${esc(s.source_type || "Source")}${s.accessed_at ? ` · Accessed ${esc(s.accessed_at)}` : ""}</span>${deskField("source", index)}</div></article>`;
         })
         .join("")
     : emptyState("No matching sources.", "Try another author, title or DOI.");
@@ -900,6 +913,8 @@ function updateThemeButton() {
   );
 }
 function bindEvents() {
+  bindNotebook();
+  $("researchForm").addEventListener("input", () => saveBrief());
   document.addEventListener("click", (event) => {
     const action = event.target.closest("[data-action]")?.dataset.action;
     if (action === "new") newResearch();
@@ -931,6 +946,7 @@ function bindEvents() {
     const suggestion = event.target.closest("[data-query]");
     if (suggestion) {
       $("queryInput").value = suggestion.dataset.query;
+      saveBrief();
       $("queryInput").removeAttribute("aria-invalid");
       $("formError").hidden = true;
       $("domainSelect").value = suggestion.dataset.domain;
@@ -950,7 +966,7 @@ function bindEvents() {
             ? "instant"
             : "smooth",
         });
-        $(`source-${index}`).querySelector("a")?.focus({ preventScroll: true });
+        $(`source-${index}`).querySelector("a, input")?.focus({ preventScroll: true });
       } else
         notify("This citation does not have a matching source record.", true);
     }
@@ -1060,6 +1076,9 @@ async function init() {
   bindEvents();
   window.NoevraProviders.init();
   if (!(await window.NoevraProviders.unlock())) return;
+  const draft = deskRead("brief");
+  $("queryInput").value = draft.question || "";
+  $("deskPlan").value = draft.plan || "";
   await Promise.allSettled([loadProviders(), loadJobs()]);
   await window.ScholarWorkspace.handleOAuthCallback();
   window.ScholarControls.sync();
@@ -1067,3 +1086,81 @@ async function init() {
 if (typeof module !== "undefined" && module.exports)
   module.exports = { esc, safeUrl, inlineMarkdown, renderMarkdown };
 else document.addEventListener("DOMContentLoaded", init);
+
+function deskRead(key) {
+  try {
+    return JSON.parse(localStorage.getItem("noevra.desk." + key)) || {};
+  } catch { return {}; }
+}
+function deskWrite(key, data) {
+  try {
+    localStorage.setItem("noevra.desk." + key, JSON.stringify(data));
+  } catch { notify("Browser storage unavailable. Changes were not saved.", true); }
+}
+function saveBrief(clear = false) {
+  deskWrite("brief", clear ? {} : {
+    question: $("queryInput").value, plan: $("deskPlan").value,
+  });
+}
+function notebookKey() {
+  return "notes." + state.report.job_id;
+}
+function deskField(kind, index) {
+  const id = kind + "-" + index;
+  const note = deskRead(notebookKey())[id] || {};
+  return `<div class="desk-field" data-entry="${id}">
+    <label><input type="checkbox" ${note.pin ? "checked" : ""}> Pin ${kind}</label>
+    <label>Finding or follow-up<textarea rows="2" maxlength="5000" placeholder="Add to notebook on this device…">${esc(note.text || "")}</textarea></label></div>`;
+}
+function renderNotebook() {
+  const notes = deskRead(notebookKey());
+  const report = state.report;
+  const entries = [];
+  for (const [id, note] of Object.entries(notes)) {
+    const [kind, index] = id.split("-");
+    const source = kind === "source";
+    const item = (source ? report.sources : report.evidence_matrix)[index];
+    if (!item) continue;
+    const title = source ? item.title : item.claim;
+    const refs = source ? [sourceUrl(item)] : (item.evidence || []).map(e =>
+      sourceUrl(report.sources.find(s => e.source_id && s.source_id === e.source_id) || e) || e.source_id);
+    entries.push({id, title, refs: refs.filter(Boolean).join(", "), ...note});
+  }
+  $("panelNotes").innerHTML = `<div class="desk-rule">Field notes <span>On this device</span></div>
+    ${entries.length ? '<button id="deskDownload">Export notes (.md)</button>' : '<p>Pin a source or write beside a claim to collect it here.</p>'}
+    ${entries.map(e => `<article><button data-return="${esc(e.id)}">${e.pin ? "Pinned · " : ""}${esc(e.title)} ↗</button><p>${esc(e.text)}</p></article>`).join("")}`;
+  $("deskDownload")?.addEventListener("click", () => {
+    const link = document.createElement("a");
+    const text = entries.map(e => "## " + e.title + "\n\n" + e.text + "\n\n" + e.refs).join("\n\n");
+    link.href = URL.createObjectURL(new Blob(["# " + report.query + "\n\n" + text], {type:"text/markdown"}));
+    link.download = "noevra-notes.md";
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+  });
+}
+function bindNotebook() {
+  $("reportView").addEventListener("input", event => {
+    const field = event.target.closest("[data-entry]");
+    if (!field) return;
+    const notes = deskRead(notebookKey());
+    const text = field.querySelector("textarea").value;
+    const pin = field.querySelector("input").checked;
+    if (text.trim() || pin) notes[field.dataset.entry] = {text, pin};
+    else delete notes[field.dataset.entry];
+    deskWrite(notebookKey(), notes);
+  });
+  $("panelNotes").addEventListener("click", event => {
+    const id = event.target.dataset.return;
+    if (!id) return;
+    if (id.startsWith("claim-")) {
+      $("evidenceFilter").value = "all";
+      renderEvidence();
+      setReportTab("Evidence");
+    } else {
+      $("sourceSearch").value = "";
+      renderSources();
+      setReportTab("Sources");
+    }
+    document.querySelector(`[data-entry="${CSS.escape(id)}"] textarea`)?.focus();
+  });
+}

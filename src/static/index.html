@@ -26,7 +26,7 @@
     />
     <script src="/static/appearance.js?v=20261105c"></script>
     <link rel="stylesheet" href="/static/app.css?v=20261105c" />
-    <link rel="stylesheet" href="/static/atlas.css?v=4" />
+    <link rel="stylesheet" href="/static/atlas.css?v=7" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
     <script src="/static/vendor/markdown-it/markdown-it.min.js" defer></script>
     <script src="/static/vendor/katex/katex.min.js" defer></script>
@@ -37,7 +37,7 @@
     <script src="/static/controls.js" defer></script>
     <script src="/static/ascii-backdrop.js" defer></script>
     <script src="/static/oauth.js" defer></script>
-    <script src="/static/app.js?v=20261125" defer></script>
+    <script src="/static/app.js?v=20261222b" defer></script>
     <script src="/static/workspace.js?v=20261105c" defer></script>
     <script src="/static/providers.js" defer></script>
   </head>
@@ -245,8 +245,15 @@
           <div class="question-workspace">
             <div class="atlas-field">
               <div class="home-intro">
-                <h1>What will you explore?</h1>
-                <p>Ask a question to build a report with sources you can inspect.</p>
+                <span class="edition-label">Research desk</span>
+                <h1>Follow the <em>evidence.</em></h1>
+                <svg class="trace" viewBox="0 0 380 168" aria-hidden="true" fill="none" stroke="currentColor"><path d="M0 120 C104 120 116 -93 216 52 S318 151 380 76"/><path d="M0 117 C104 117 116 -82 216 55 S318 145 380 74"/><path d="M0 114 C104 114 116 -71 216 58 S318 139 380 72"/><path d="M0 111 C104 111 116 -60 216 61 S318 133 380 70"/><path d="M0 108 C104 108 116 -49 216 64 S318 127 380 68"/><path d="M0 105 C104 105 116 -38 216 67 S318 121 380 66"/><path d="M0 102 C104 102 116 -27 216 70 S318 115 380 64"/><path d="M0 99 C104 99 116 -16 216 73 S318 109 380 62"/><path d="M0 96 C104 96 116 -5 216 76 S318 103 380 60"/><path d="M0 93 C104 93 116 6 216 79 S318 97 380 58"/><path d="M0 90 C104 90 116 17 216 82 S318 91 380 56"/><path d="M0 87 C104 87 116 28 216 85 S318 85 380 54"/><path d="M0 84 C104 84 116 39 216 88 S318 79 380 52"/><path d="M0 81 C104 81 116 50 216 91 S318 73 380 50"/><path d="M0 78 C104 78 116 61 216 94 S318 67 380 48"/><path d="M0 75 C104 75 116 72 216 97 S318 61 380 46"/><path d="M0 72 C104 72 116 83 216 100 S318 55 380 44"/><path d="M0 69 C104 69 116 94 216 103 S318 49 380 42"/><path d="M0 66 C104 66 116 105 216 106 S318 43 380 40"/><path d="M0 63 C104 63 116 116 216 109 S318 37 380 38"/><path d="M0 60 C104 60 116 127 216 112 S318 31 380 36"/><path d="M0 57 C104 57 116 138 216 115 S318 25 380 34"/></svg>
+                <fieldset class="entry-mode">
+                  <legend>Open results in</legend>
+                  <label><input type="radio" name="entry" value="Document" checked>Report</label>
+                  <label><input type="radio" name="entry" value="Evidence">Evidence</label>
+                  <label><input type="radio" name="entry" value="Sources">Sources</label>
+                </fieldset>
               </div>
               <form id="researchForm" novalidate>
                 <div class="composer" id="composer">
@@ -254,12 +261,14 @@
                     >Your research question</label
                   ><textarea
                     id="queryInput"
-                    placeholder="What would you like to understand?"
+                    placeholder="Which findings should the report compare?"
                     rows="3"
                     maxlength="1500"
                     aria-describedby="questionHint formError"
                   ></textarea>
-                  <div class="composer-bottom">
+                  <label class="desk-plan">Research plan <small>Optional · sent with your question</small>
+<textarea id="deskPlan" rows="2" maxlength="900" placeholder="Which studies, dates or competing explanations should agents check?"></textarea></label>
+<div class="composer-bottom">
                     <div class="composer-options">
                       <label class="depth-control"
                         ><svg class="icon"><use href="#i-search" /></svg
@@ -276,7 +285,7 @@
                         class="model-control"
                         data-action="model"
                       >
-                        <span class="model-dot"></span
+                        <span class="model-label">Model</span
                         ><span id="composerModel">Choose model</span
                         ><svg class="icon chevron"><use href="#i-chevron" /></svg>
                       </button>
@@ -318,8 +327,8 @@
             </div>
             <section class="starting-points" aria-labelledby="startingTitle">
               <div class="section-heading">
-                <h2 id="startingTitle">Try a research question</h2>
-                <span>Select one to edit</span>
+                <h2 id="startingTitle">Example questions</h2>
+                <span>Choose a question to edit</span>
               </div>
               <div class="suggestion-list">
                 <button
@@ -507,9 +516,10 @@
               data-tab="Process"
               tabindex="-1"
             >
-              Research process
-            </button>
+              Process
+            </button><button role="tab" aria-selected="false" aria-controls="panelNotes" id="tabNotes" data-tab="Notes" tabindex="-1">Notebook</button>
           </div>
+          <section hidden id="panelNotes" role="tabpanel" aria-labelledby="tabNotes"></section>
           <section
             id="panelDocument"
             role="tabpanel"
@@ -538,7 +548,7 @@
           >
             <div class="panel-heading">
               <div>
-                <h2>Show your workings.</h2>
+                <h2>Claims and evidence</h2>
                 <p>Claims, exact passages, and what remains unsettled.</p>
               </div>
               <select id="evidenceFilter" aria-label="Filter evidence status">

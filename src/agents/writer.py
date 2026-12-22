@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 import json
+import re
 import structlog
 from langchain_core.messages import SystemMessage, HumanMessage
+from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.state import AgentState
 from src.agents.llm_factory import create_llm
 
@@ -18,7 +20,7 @@ Academic Tone and Stylistic Guidelines:
    - Employ measured, exact academic terminology (e.g., "empirical data suggests", "statistically significant correlation", "methodological constraints demonstrate").
    - Balance scholarly depth with didactic clarity so that a domain researcher or technical executive can digest complex nuances.
 2. **Zero Hallucination & Dense Inline Citation:**
-   - Anchor every scientific assertion, benchmark, or historical claim to specific sources using bracketed numeric markers `[1]`, `[2]` or author-year citations `(Vaswani et al., 2017)`.
+   - Anchor every scientific assertion, benchmark, or historical claim to specific sources using bracketed numeric markers `[1]`, `[2]` even for author-year styles. Use separate markers for each source.
    - Never invent paper titles, authors, or data points not present in the provided evidence.
 3. **Structured Academic Architecture:**
    - **# Title** (Scholarly, precise, non-clickbait)
@@ -29,7 +31,7 @@ Academic Tone and Stylistic Guidelines:
    - **## 4. Quantitative Synthesis & Comparative Benchmark Table** (Must include at least one detailed Markdown table comparing methodologies, metrics, or performance)
    - **## 5. Critical Analysis, Contradictions, & Methodological Limitations**
    - **## 6. Strategic Implications & Future Research Horizons**
-   - **## 7. References** (Comprehensive bibliography matching inline citations with Authors, Title, Journal/Preprint, Year, and DOI/URL links).
+   - End before references. The application appends the bibliography. Cite both sides of every contested finding. Never present stale or unverified claims as facts.
 4. **Language:**
    - Write in the requested language (English or Bahasa Indonesia) maintaining uncompromising academic formality throughout."""
 
@@ -46,7 +48,7 @@ async def writer_node(state: AgentState) -> dict:
 
     # Build reference mapping
     ref_list = []
-    for idx, s in enumerate(sources):
+    for s in sources:
         authors = s.get("authors", [])
         author_str = ", ".join(authors[:3]) + (" et al." if len(authors) > 3 else "")
         if not author_str:
@@ -56,9 +58,11 @@ async def writer_node(state: AgentState) -> dict:
         url = s.get("url", "")
         journal = s.get("journal") or s.get("source_type", "Research Publication")
         ref_list.append(
-            f'[{idx + 1}] {author_str} ({year}). "{s.get("title")}". *{journal}*. {f"DOI: {doi}" if doi else f"URL: {url}"}'
+            f'{author_str} ({year}). "{s.get("title")}". {journal}. {f"DOI: {doi}" if doi else f"URL: {url}"}'
         )
 
+    ref_list = [re.sub(r"([\\`*{}\[\]<>|])", r"\\\1", " ".join(ref.split())) for ref in ref_list]
+    ref_list = [f"[{i}] {ref}" for i, ref in enumerate(ref_list, 1)]
     formatted_refs = "\n".join(ref_list)
 
     # Word count expectations based on depth
@@ -70,20 +74,29 @@ async def writer_node(state: AgentState) -> dict:
 
     contract = state.get("contract", {})
     # Build compact token-efficient ledger representation to avoid provider TPM exhaustion
+    numbers = {source.get("source_id"): i for i, source in enumerate(sources, 1)}
     compact_ledger = []
     for e in evidence_matrix:
         ev_items = e.get("evidence", [])
-        passage = (
-            ev_items[0].get("passage", "")[:180]
-            if ev_items
-            else e.get("quantitative_metric", "")[:180]
+        passages = (
+            [
+                {
+                    "source": numbers.get(ev.get("source_id")),
+                    "stance": ev.get("stance"),
+                    "quote": ev.get("passage", "")[:600],
+                }
+                for ev in ev_items
+                if ev.get("stance") in ("supports", "weakens") and ev.get("source_id") in numbers
+            ]
+            if e.get("status") in ("supported", "contested")
+            else []
         )
         compact_ledger.append(
             {
                 "claim_id": e.get("claim_id"),
                 "claim": e.get("claim"),
                 "status": e.get("status", "unverified"),
-                "evidence_passage": passage,
+                "passages": passages,
                 "source_indices": e.get("supporting_source_indices", []),
                 "author_year": e.get("primary_author_year"),
                 "open_question": e.get("open_question", ""),
@@ -100,7 +113,7 @@ RESEARCH CONTRACT:
 
 ---
 VERIFIED EVIDENCE LEDGER (Center of Truth — Write ONLY what this ledger supports):
-{json.dumps(compact_ledger, indent=2)}
+{json.dumps(compact_ledger, ensure_ascii=False)}
 
 ---
 AUDIT VERDICT & CONTRADICTIONS:
@@ -120,6 +133,72 @@ Authoring Directives (Research Machine Specification):
 5. In Section 6, explicitly list open questions and what the published evidence DOES NOT settle.
 6. Ensure tone is educational, conservative, rigorous, and fully grounded."""
 
+    available = [ev for row in compact_ledger for ev in row["passages"]]
+    allowed = {ev["source"] for ev in available}
+    required = {
+        ev["source"]
+        for row in compact_ledger
+        if row["status"] == "contested"
+        for ev in row["passages"]
+    }
+    draft = ""
+    if allowed or not verification_report:
+        try:
+            draft = await compose(state, prompt)
+        except RuntimeError:
+            if not available:
+                raise
+            # Keep matched passages when synthesis times out or is rate limited.
+            draft = ""
+    draft = re.split(
+        r"(?im)^#{1,6}\s*(?:7\.?\s*)?(?:references|daftar pustaka|bibliography)\s*$", draft
+    )[0].strip()
+    cited = {int(n) for n in re.findall(r"\[([0-9]{1,6})\]", draft)}
+    fallback = (
+        not cited
+        or not cited <= allowed
+        or not required <= cited
+        or bool(re.search(r"\[\s*\d+(?:\s*[,–-]|\d{6})", draft))
+    )
+    if fallback:
+        draft = (
+            "# Bukti terbatas\n\nSintesis belum terverifikasi. Perlu pemeriksaan manual."
+            if language == "id"
+            else "# Limited evidence\n\nSynthesis unverified. Human review required."
+        )
+        cited = set()
+        for row in compact_ledger:
+            if not row["passages"]:
+                continue
+            draft += "\n\n## " + row["claim_id"] + " (" + row["status"] + ")"
+            for ev in row["passages"]:
+                quote = re.sub(r"([^\w\s])", r"\\\1", " ".join(ev["quote"].split()))
+                draft += f"\n\n> {ev['stance']} [{ev['source']}] — {quote}"
+                cited.add(ev["source"])
+    if cited:
+        draft += "\n\n## " + ("Daftar pustaka" if language == "id" else "References")
+        draft += "\n\n" + "\n\n".join(ref_list[i - 1] for i in sorted(cited))
+
+    step_log = {
+        "node": "writer",
+        "title": "Evidence only" if fallback else "Scholarly Monograph Composed",
+        "detail": "Insufficient evidence or invalid citations. Human review required."
+        if fallback
+        else f"Generated academic monograph ({len(draft.split())} words) with comparative evidence table and citations.",
+        "word_count": len(draft.split()),
+        "citations_indexed": len(cited),
+        "evidence_only": fallback,
+    }
+
+    logger.info("writer_completed", job_id=state.get("job_id"), words=len(draft.split()))
+    return {
+        "draft": draft,
+        "status": "reviewing",
+        "step_logs": state.get("step_logs", []) + [step_log],
+    }
+
+
+async def compose(state, prompt):
     llm = create_llm(
         provider=state.get("provider"),
         model=state.get("model"),
@@ -130,7 +209,7 @@ Authoring Directives (Research Machine Specification):
     )
 
     messages = [
-        SystemMessage(content=WRITER_SYSTEM),
+        SystemMessage(content=WRITER_SYSTEM + UNTRUSTED_DATA),
         HumanMessage(content=prompt),
     ]
 
@@ -155,17 +234,4 @@ Authoring Directives (Research Machine Specification):
     if not draft.strip():
         raise RuntimeError("The writing provider returned an empty report.")
 
-    step_log = {
-        "node": "writer",
-        "title": "Scholarly Monograph Composed",
-        "detail": f"Generated academic monograph ({len(draft.split())} words) with comparative evidence table and citations.",
-        "word_count": len(draft.split()),
-        "citations_indexed": len(ref_list),
-    }
-
-    logger.info("writer_completed", job_id=state.get("job_id"), words=len(draft.split()))
-    return {
-        "draft": draft,
-        "status": "reviewing",
-        "step_logs": state.get("step_logs", []) + [step_log],
-    }
+    return draft
