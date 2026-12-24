@@ -5,6 +5,9 @@
   let editing = null,
     capabilities = {};
   const connection = (provider) => state.connections[provider] || {};
+  // A plan reached through the vendor's own program on this computer.
+  const account = (provider) => state.providers[provider]?.account;
+  const local = (provider) => ["ollama", "custom"].includes(provider);
   function status(provider) {
     const saved = connection(provider);
     if (saved.expires_at && saved.expires_at * 1000 <= Date.now())
@@ -12,7 +15,15 @@
     if (catalogs[provider]?.loading) return "Checking available models…";
     if (catalogs[provider]?.error) return catalogs[provider].error;
     if (catalogs[provider]?.models)
-      return `Connected, ${catalogs[provider].models.length} models available`;
+      return account(provider)
+        ? `Connected with your ${catalogs[provider].plan}`
+        : `Connected, ${catalogs[provider].models.length} models available`;
+    if (account(provider))
+      return !account(provider).allowed
+        ? "Only when Noevra runs on your own computer"
+        : state.providers[provider].configured_in_backend
+          ? "Found on this computer"
+          : "Not installed on this computer";
     return saved.key
       ? "Connected, models not checked yet"
       : state.providers[provider]?.configured_in_backend
@@ -20,12 +31,26 @@
         : "Not connected";
   }
   function renderConnections() {
-    $("providerConnections").innerHTML = Object.entries(state.providers)
+    const row = ([id, info]) =>
+          `<button class="provider-row${/^Connected/.test(status(id)) ? " ready" : /^Key/.test(status(id)) ? " keyed" : ""}" data-connect-provider="${esc(id)}"><svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><circle cx="11" cy="10" r="6"/></svg><span><strong>${esc(info.name)}</strong><small>${esc(status(id))}</small><small class="auth-method">${info.account ? "Your plan" : info.oauth?.supported ? "Sign in or API key" : local(id) ? "Your endpoint" : "API key"}</small></span><span class="row-action">${/^Connected/.test(status(id)) ? "Manage" : "Set up"}</span></button>`;
+    const groups = [
+      ["A plan you already have", ([id]) => account(id)],
+      ["Pay per use with a key", ([id]) => !account(id) && !local(id)],
+      ["A model you run yourself", ([id]) => local(id)],
+    ];
+    $("providerConnections").innerHTML = groups
+      .map(([title, belongs]) => [title, Object.entries(state.providers).filter(belongs)])
+      .filter(([, entries]) => entries.length)
       .map(
-        ([id, info]) =>
-          `<button class="provider-row${/^Connected/.test(status(id)) ? " ready" : /^Key/.test(status(id)) ? " keyed" : ""}" data-connect-provider="${esc(id)}"><svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><circle cx="11" cy="10" r="6"/></svg><span><strong>${esc(info.name)}</strong><small>${esc(status(id))}</small><small class="auth-method">${info.oauth?.supported ? "Sign in or API key" : ["ollama", "custom"].includes(id) ? "Your endpoint" : "API key"}</small></span><span class="row-action">${/^Connected/.test(status(id)) ? "Manage" : "Set up"}</span></button>`,
+        ([title, entries]) =>
+          `<section class="provider-group"><h4>${title}</h4>${entries.map(row).join("")}</section>`,
       )
       .join("");
+  }
+  // Asking the program who is signed in uses nothing from the plan.
+  function checkAccounts() {
+    for (const id of Object.keys(state.providers))
+      if (account(id) && state.providers[id].configured_in_backend && !catalogs[id]) discover(id);
   }
   function renderReadiness() {
     const loading = Boolean(catalogs[state.provider]?.loading);
@@ -119,7 +144,8 @@
         }),
       });
       if (version !== versions[provider]) return;
-      catalogs[provider] = { models: data.models, checkedAt: Date.now() };
+      catalogs[provider] = { models: data.models, plan: data.plan, checkedAt: Date.now() };
+      if (account(provider)) state.providers[provider].configured_in_backend = true;
       if (!data.models.some((m) => m.id === saved.model)) {
         const chosen = read("models")[provider];
         (state.connections[provider] ||= {}).model =
@@ -143,8 +169,32 @@
     renderConnections();
     if (editing === provider) {
       $("connectionStatus").textContent = status(provider);
+      renderAccount(provider);
       $("useProviderBtn").disabled = !catalogs[provider]?.models?.length;
     }
+  }
+  function renderAccount(provider) {
+    const plan = account(provider);
+    $("accountConnection").hidden = !plan;
+    $("keyConnection").hidden = Boolean(plan);
+    if (!plan) return;
+    const { name, configured_in_backend: installed } = state.providers[provider];
+    const ready = Boolean(catalogs[provider]?.models);
+    $("accountIntro").textContent = ready
+      ? `Noevra asks ${name} on this computer to do the thinking. It counts toward your ${plan.plan}, like any other use of ${name}.`
+      : `Use your ${plan.plan} instead of an API key. You sign in once in ${name} itself. Noevra never sees your password or sign-in token.`;
+    $("accountSteps").hidden = ready || !plan.allowed;
+    $("accountInstall").hidden = installed;
+    $("accountInstallLink").textContent = `Install ${name}`;
+    $("accountInstallLink").href = plan.install;
+    $("accountCommand").textContent = plan.sign_in;
+    $("accountDocs").href = plan.docs;
+    $("accountDocs").textContent = `How ${name} handles sign-in`;
+    $("checkAccountBtn").hidden = !plan.allowed;
+    $("checkAccountBtn").disabled = Boolean(catalogs[provider]?.loading);
+    $("checkAccountBtn").className = ready ? "secondary-button" : "solid-button";
+    $("useProviderBtn").className = ready ? "solid-button" : "secondary-button";
+    $("useProviderBtn").hidden = !ready;
   }
   function openConnection(provider) {
     if (!state.providers[provider]) {
@@ -167,6 +217,10 @@
           ? "Instead of signing in"
           : "Required";
     $("useProviderBtn").disabled = !catalogs[provider]?.models?.length;
+    $("useProviderBtn").hidden = false;
+    $("useProviderBtn").className = "secondary-button";
+    renderAccount(provider);
+    if (account(provider) && info.configured_in_backend && !catalogs[provider]) discover(provider);
     $("apiKeyInput").value = saved.auth === "oauth" ? "" : saved.key || "";
     $("apiKeyInput").type = "password";
     $("revealKeyBtn").textContent = "Show";
@@ -434,6 +488,15 @@
       $("disconnectProviderBtn").hidden = !connection(editing).key;
     });
     $("connectProviderBtn").addEventListener("click", connectOAuth);
+    $("checkAccountBtn").addEventListener("click", () => discover(editing));
+    $("copyCommandBtn").addEventListener("click", async () => {
+      try {
+        await navigator.clipboard.writeText($("accountCommand").textContent);
+        notify("Command copied. Paste it in a terminal.");
+      } catch {
+        notify("Copying is blocked here. Select the command and copy it.", true);
+      }
+    });
     $("disconnectProviderBtn").addEventListener("click", () => {
       state.connections[editing] = {};
       versions[editing] = (versions[editing] || 0) + 1;
@@ -474,6 +537,7 @@
     selectProvider,
     selectModel,
     renderConnections,
+    checkAccounts,
     handleCallback,
     requireUnlock,
   };

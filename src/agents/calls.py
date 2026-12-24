@@ -96,6 +96,8 @@ async def ask(create, state: dict, system: str, prompt: Prompt, *, temperature=0
         text = prompt(level) if callable(prompt) else prompt
         try:
             return await llm.ainvoke([SystemMessage(content=system), HumanMessage(content=text)])
+        except ResearchError:
+            raise
         except Exception as exc:
             status, detail = _status(exc), str(exc).lower()
             logger.warning("model_call_failed", error_type=type(exc).__name__, status=status)

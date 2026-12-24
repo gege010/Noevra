@@ -27,6 +27,7 @@ from src.services.research_service import (
     unregister_listener,
 )
 from src.repositories.job_repository import JobRepository
+from src.agents import subscription
 from src.services.provider_service import provider_metadata, configured_key, validate_endpoint
 from src.config import get_settings
 
@@ -41,6 +42,12 @@ async def list_providers() -> dict:
 
 def require_connection(request: ResearchRequest) -> None:
     """Refuse work that could only fail later for lack of a usable model connection."""
+    if request.provider in subscription.ACCOUNTS:
+        if not subscription.available(request.provider):
+            raise HTTPException(
+                422, "Set up this program in Settings > Connections before starting research."
+            )
+        return
     if request.auth_type == "oauth" and not request.api_key:
         raise HTTPException(422, "Reconnect this provider account before starting research.")
     if request.provider not in ("ollama", "custom") and not (

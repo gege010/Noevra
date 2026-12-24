@@ -25,7 +25,7 @@ Open **http://127.0.0.1:8000**. The first launch downloads dependencies into a p
 
 ## Run your first investigation
 
-1. Open **Settings**, then **Connections**. Choose a provider and enter your key. A running Ollama or another OpenAI-compatible endpoint also works.
+1. Open **Settings**, then **Connections**. Choose how Noevra reaches a language model: a Claude or ChatGPT plan you already have, a provider key, or your own model. A running Ollama or another OpenAI-compatible endpoint also works.
 2. Type a question and choose a depth. Quick takes about 1 to 3 minutes, standard 2 to 6, deep 5 to 15.
 3. Choose **Start research**, or **Review the plan first** to edit the sub-questions and searches.
 4. Read the report. Choose a citation to see its passage, or open **Evidence** to see how the claims and sources connect.
@@ -37,6 +37,7 @@ The workspace starts without credentials. Running research requires a model conn
 
 | Task | Where to start |
 | --- | --- |
+| Use a Claude or ChatGPT plan | Install [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli) on the same computer and sign in there once (`claude auth login` or `codex login`). Then open **Settings > Connections**. Research counts toward your plan's usage limits. Noevra never sees the sign-in token. This works only for your own local copy, not on a shared server. |
 | Connect a hosted model | Choose Groq, OpenAI, Anthropic, Gemini, DeepSeek, or OpenRouter in **Settings > Connections**. The model picker uses the provider's catalog. |
 | Configure server-side credentials | Copy [.env.example](.env.example) to `.env`, fill the settings you need, and restart. Credentials entered through the browser last only for the current tab session. |
 | Get fuller searches | OpenAlex often refuses searches without a key. Request a free one at [openalex.org](https://openalex.org), set `OPENALEX_API_KEY` in `.env`, and restart. |

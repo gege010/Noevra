@@ -36,6 +36,11 @@ def create_llm(
     """Instantiate a chat model based on user selection or defaults."""
     provider = (provider or settings.default_provider or "groq").lower().strip()
 
+    if provider in ("claude_code", "codex"):
+        from src.agents.subscription import create
+
+        return create(provider, model or "")
+
     if auth_type == "oauth" and not api_key:
         raise ValueError("An OAuth token is required for this account connection")
     if auth_type == "oauth" and provider in ("openai", "gemini"):

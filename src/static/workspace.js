@@ -93,6 +93,7 @@
     if (tab) settingsTab(tab);
     syncFields();
     updateOAuthStatus();
+    root.NoevraProviders?.checkAccounts();
     openDialog("settingsDialog");
   }
   function markSection() {

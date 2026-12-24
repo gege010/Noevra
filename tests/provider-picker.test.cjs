@@ -74,3 +74,16 @@ test('late provider responses do not replace another provider model', async () =
   assert.equal(w.state.provider,'openai');
   assert.equal(w.state.model,'');
 });
+
+test('a plan connects through its program, without a key', async () => {
+  let body;
+  const w = workspace(async (_url, options) => {body = JSON.parse(options.body); return {plan:'Claude Pro', models:[{id:'sonnet',name:'Sonnet, latest'}]};});
+  w.state.providers.claude_code = {name:'Claude Code', configured_in_backend:true, account:{plan:'Claude plan', allowed:true, sign_in:'claude auth login', install:'#', docs:'#'}};
+  w.api.checkAccounts(); await settle();
+  assert.equal(body.api_key, null);
+  const list = w.$('providerConnections').innerHTML;
+  assert.match(list, /Connected with your Claude Pro/);
+  assert.ok(list.indexOf('Claude Code') < list.indexOf('Groq'));
+  w.api.selectProvider('claude_code');
+  assert.equal(w.state.model, 'sonnet');
+});

@@ -12,21 +12,21 @@
     <title>Noevra</title>
     <link rel="icon" href="/static/mark.svg" type="image/svg+xml" />
     <link rel="preload" href="/static/fonts/Manrope.ttf" as="font" type="font/ttf" crossorigin />
-    <script src="/static/appearance.js?v=3.4.0"></script>
-    <link rel="stylesheet" href="/static/app.css?v=3.4.0" />
+    <script src="/static/appearance.js?v=1.0.0"></script>
+    <link rel="stylesheet" href="/static/app.css?v=1.0.0" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
     <script src="/static/vendor/markdown-it/markdown-it.min.js" defer></script>
     <script src="/static/vendor/katex/katex.min.js" defer></script>
     <script src="/static/vendor/katex/contrib/auto-render.min.js" defer></script>
-    <script src="/static/markdown.js?v=3.4.0" defer></script>
-    <script src="/static/evidence-map.js?v=3.4.0" defer></script>
-    <script src="/static/controls.js?v=3.4.0" defer></script>
-    <script src="/static/oauth.js?v=3.4.0" defer></script>
-    <script src="/static/app.js?v=3.4.0" defer></script>
-    <script src="/static/report.js?v=3.4.0" defer></script>
-    <script src="/static/workspace.js?v=3.4.0" defer></script>
-    <script src="/static/interactions.js?v=3.4.0" defer></script>
-    <script src="/static/providers.js?v=3.4.0" defer></script>
+    <script src="/static/markdown.js?v=1.0.0" defer></script>
+    <script src="/static/evidence-map.js?v=1.0.0" defer></script>
+    <script src="/static/controls.js?v=1.0.0" defer></script>
+    <script src="/static/oauth.js?v=1.0.0" defer></script>
+    <script src="/static/app.js?v=1.0.0" defer></script>
+    <script src="/static/report.js?v=1.0.0" defer></script>
+    <script src="/static/workspace.js?v=1.0.0" defer></script>
+    <script src="/static/interactions.js?v=1.0.0" defer></script>
+    <script src="/static/providers.js?v=1.0.0" defer></script>
   </head>
   <body>
     <svg
@@ -468,6 +468,24 @@
             role="status"
             aria-live="polite"
           ></div>
+          <div class="account-connection" id="accountConnection" hidden>
+            <p id="accountIntro"></p>
+            <ol id="accountSteps">
+              <li id="accountInstall">
+                <a id="accountInstallLink" target="_blank" rel="noopener noreferrer">Install</a>
+              </li>
+              <li>
+                Sign in from a terminal
+                <span class="command"
+                  ><code id="accountCommand"></code
+                  ><button class="text-button" id="copyCommandBtn" type="button">Copy</button></span
+                >
+              </li>
+              <li>Come back and check the sign-in</li>
+            </ol>
+            <a id="accountDocs" target="_blank" rel="noopener noreferrer"></a>
+          </div>
+          <div id="keyConnection">
           <div class="oauth-connection" id="oauthConnection" hidden>
             <button
               class="secondary-button"
@@ -527,7 +545,11 @@
             />
           </div>
           <button class="solid-button" id="saveProviderBtn" type="button">
-            Save & discover models</button
+            Save & discover models
+          </button>
+          </div>
+          <button class="solid-button" id="checkAccountBtn" type="button" hidden>
+            Check sign-in</button
           ><button class="secondary-button" id="useProviderBtn" type="button">
             Choose a model
           </button>
@@ -670,11 +692,11 @@
           <section data-settings-panel="connections" hidden>
             <h3>Connections</h3>
             <p class="settings-intro">
-              Noevra needs one model provider. Connect it, then choose a model.
+              Noevra needs one language model. Use a plan you already pay for, a key, or your own model.
             </p>
             <div id="providerConnections" class="provider-connections"></div>
             <p class="settings-explanation">
-              Keys stay in this tab's memory and are gone when you close it. To keep one, put it in the server's .env file.
+              A plan is used through Claude Code or Codex on this computer. Keys stay in this tab's memory and are gone when you close it. To keep one, put it in the server's .env file.
             </p>
           </section>
         </div>
