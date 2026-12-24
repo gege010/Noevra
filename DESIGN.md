@@ -38,19 +38,21 @@ Blue means "you can act on this". Status colours belong to claims, and each stat
 ## Components
 
 - **Question field.** The first page is one centred field with depth, model and start inside it. The latest report and its map follow below.
-- **Evidence map** (`evidence-map.js`). A filled point on the edge is a source a claim used, with its reference number; a hollow one was read but not used. Lines appear only for passages that support or weaken. Pointing at a claim lights its sightlines.
+- **Evidence map** (`evidence-map.js`). A filled point on the edge is a source a claim used, with its reference number; a hollow one was read but not used. Lines appear only for passages that support or weaken. Pointing at a claim or a source lights its sightlines; choosing a source opens it.
 - **Small map** (`thumb`). The same drawing for a library row, from the `map` field of the job list. A stopped run is an empty dashed triangle.
 - **Lane mark** (`laneMark`). A triangle with one corner marked.
 - **Segmented control.** Depth, report views and short settings share it. A `<select data-segments>` with a few fixed options becomes one; the native select always holds the value. Longer lists open as a menu.
+  The selection is one surface that slides to the new choice.
+- **Quick search** (`#palette`). Reports and actions from one field, opened by Ctrl or Cmd K. `/` goes to the field of the page.
 - **Buttons.** One blue pill for the main action, a grey pill for the alternative, icon and word for tools, blue text for the rest.
-- **Progress.** Five bars: filled for done, moving for now, pale for later.
+- **Progress.** Five bars: filled for done, moving for now, pale for later, with the time since the question was asked.
 - **Claim strip.** One mark per claim under the report title. Each opens its claim.
-- **Citation.** A small round number that opens its passage.
+- **Citation.** A small round number that opens its passage. Pointing at it or focusing it previews the passage in place.
 - **Passage.** Hangs from its claim on a line that ends in a source point: solid for, dashed against, dotted when it does not settle the claim.
 
 ## Layout
 
-One column to ask, two to read. Space and alignment separate things first, a hairline second, a panel only when a group needs to stand apart. The report has contents on the left, text, then the map or inspector on the right. Below 1080 pixels the contents fold away and the inspector opens as a sheet, below 860 columns stack, below 640 controls fill the width. Touch targets are at least 40 pixels high, apart from links inside text, segments in the depth control and the marks in the claim strip.
+One column to ask, two to read. Space and alignment separate things first, a hairline second, a panel only when a group needs to stand apart. The report views and tools stay under the top bar while reading, except on phones. The report has contents on the left, text, then the map or inspector on the right. Below 1080 pixels the contents fold away and the inspector opens as a sheet, below 860 columns stack, below 640 controls fill the width. Touch targets are at least 40 pixels high, apart from links inside text, segments in the depth control and the marks in the claim strip.
 
 Buttons, search and segments are pills. Fields have 12 pixel corners, menus 16, panels and dialogs 24 to 36. Shadows are only for things that float: the question field, menus, dialogs, messages.
 
@@ -69,4 +71,6 @@ All-caps labels above headings, middle dots between facts, arrows on links, mono
 - Tabs, menus and dialogs work by keyboard: arrows, Home, End and Escape. Focus returns to where it was.
 - Changing defaults affects the next investigation, not one being prepared.
 - Deleting asks first and names the question.
+- A click outside a dialog closes it, except the lock.
+- An edited plan survives a reload. A key is never saved with it.
 - Notes and pins stay in the browser.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections import Counter
 from datetime import date
 
 import structlog
@@ -12,8 +13,10 @@ from src.agents.evidence import has_text
 from src.agents.reading import excerpt, read_page, terms
 from src.agents.state import AgentState
 from src.agents.tools import (
+    SearchUnavailable,
     arxiv_search,
     crossref_search,
+    open_full_texts,
     openalex_search,
     pubmed_search,
     tavily_search,
@@ -22,7 +25,45 @@ from src.agents.tools import (
 logger = structlog.get_logger()
 
 PER_SEARCH = {"quick": 4, "standard": 6, "deep": 8}
+ENOUGH = 4
 PAGES_TO_READ = {"quick": 3, "standard": 6, "deep": 10}
+ENGINE_NAMES = {
+    "openalex": "OpenAlex",
+    "crossref": "Crossref",
+    "pubmed": "PubMed",
+    "arxiv": "arXiv",
+    "web": "Web search",
+}
+
+
+def words(text: str) -> set[str]:
+    return terms(text.replace("-", " "))
+
+
+def subject_of(plan: list[dict]) -> set[str]:
+    """The words most planned searches share: what the question is about, not how it is studied."""
+    counts = Counter(w for task in plan for w in words(task.get("search_query") or ""))
+    return {word for word, count in counts.items() if count > 1 and count * 2 > len(plan)}
+
+
+def on_subject(source: dict, subject: set[str]) -> bool:
+    text = f"{source.get('title', '')} {source.get('snippet', '')}"
+    return not subject or len(subject & words(text)) > len(subject) // 2
+
+
+def trouble_note(trouble: dict[str, int], answered: dict[str, int]) -> str:
+    """Say which index did not answer, so a thin corpus is never read as thin literature."""
+    if not trouble:
+        return ""
+    names = [ENGINE_NAMES[engine] for engine in trouble]
+    who = " and ".join([", ".join(names[:-1]), names[-1]] if len(names) > 1 else names)
+    others = [
+        ENGINE_NAMES[engine]
+        for engine in ENGINE_NAMES
+        if answered.get(engine) and engine not in trouble
+    ]
+    note = f" {who} did not answer every search"
+    return note + (f"; {' and '.join(others)} filled in." if others else ".")
 
 
 def searches_for(state: AgentState) -> list[dict]:
@@ -59,14 +100,12 @@ async def read_sources(sources: list[dict], question: str, limit: int) -> int:
     """Attach question-relevant excerpts from full text; the abstract always stays."""
     wanted = terms(question)
     ranked = sorted(
-        (s for s in sources if readable_url(s)),
+        sources,
         key=lambda s: -len(wanted & terms(f"{s.get('title', '')} {s.get('passage', '')}")),
-    )[:limit]
+    )
     semaphore = asyncio.Semaphore(4)
 
-    async def read(source: dict) -> bool:
-        async with semaphore:
-            text = await read_page(readable_url(source))
+    def attach(source: dict, text: str) -> bool:
         if len(text) < 1500:
             return False
         # The plan's words find the method; the title's words find the result.
@@ -78,7 +117,20 @@ async def read_sources(sources: list[dict], question: str, limit: int) -> int:
         source["read"] = "full text"
         return True
 
-    return sum(await asyncio.gather(*(read(source) for source in ranked)))
+    async def read(source: dict) -> bool:
+        async with semaphore:
+            return attach(source, await read_page(readable_url(source)))
+
+    pages = [source for source in ranked if readable_url(source)][:limit]
+    opened = sum(await asyncio.gather(*(read(source) for source in pages)))
+    # Most records carry no address of an open copy, but a public archive may hold one.
+    closed = [s for s in ranked if s.get("doi") and s.get("read") != "full text"]
+    if opened < limit and closed:
+        texts = await open_full_texts([source["doi"] for source in closed])
+        for source in closed:
+            if opened < limit:
+                opened += attach(source, texts.get(source["doi"].casefold(), ""))
+    return opened
 
 
 async def researcher_node(state: AgentState) -> dict:
@@ -102,18 +154,22 @@ async def researcher_node(state: AgentState) -> dict:
         "web": tavily_search,
     }
     academic, web = state.get("include_academic", True), state.get("include_web", True)
-    semaphore = asyncio.Semaphore(3)
     requests: dict[tuple[str, str], asyncio.Task] = {}
+    trouble: dict[str, int] = {}
+    answered: dict[str, int] = {}
 
     async def fetch(engine: str, query: str) -> list[dict]:
-        async with semaphore:
-            try:
-                return await asyncio.wait_for(
-                    engines[engine](query, max_results=per_search), timeout=25
-                )
-            except Exception as exc:
-                logger.warning("search_failed", engine=engine, error=type(exc).__name__)
-                return []
+        try:
+            results = await asyncio.wait_for(
+                engines[engine](query, max_results=per_search), timeout=60
+            )
+        except Exception as exc:
+            reason = exc.reason if isinstance(exc, SearchUnavailable) else type(exc).__name__
+            logger.warning("search_failed", engine=engine, error=reason)
+            trouble[engine] = trouble.get(engine, 0) + 1
+            return []
+        answered[engine] = answered.get(engine, 0) + len(results)
+        return results
 
     async def shared(engine: str, query: str) -> list[dict]:
         key = (engine, " ".join(query.split()))
@@ -129,8 +185,15 @@ async def researcher_node(state: AgentState) -> dict:
         elif engine not in engines or (engine == "web" and not web):
             engine = "openalex"
         results = await shared(engine, query) if academic or web else []
-        if not results and academic and engine != "crossref":
-            results = await shared("crossref", query)
+        if not results and academic:
+            # Two other indexes together, since either may know little about the subject.
+            others = [name for name in ("crossref", "pubmed") if name != engine]
+            found = await asyncio.gather(*(shared(name, query) for name in others))
+            results = [
+                rows[index] for index in range(per_search) for rows in found if index < len(rows)
+            ]
+        if not results and web and engine != "web":
+            results = await shared("web", query)
         return task, results
 
     tasks = searches_for(state)[:12]
@@ -140,7 +203,7 @@ async def researcher_node(state: AgentState) -> dict:
     # Take one result from each search in turn, so no lane can spend the whole budget.
     ranked = [
         (task, results[index])
-        for index in range(per_search)
+        for index in range(max((len(results) for _, results in batches), default=0))
         for task, results in batches
         if index < len(results)
     ]
@@ -151,6 +214,11 @@ async def researcher_node(state: AgentState) -> dict:
         return not has_text(source), not terms(task.get("search_query", "")) & terms(text)
 
     ranked.sort(key=usefulness)
+    # Indexes match loosely. Stray papers go last, or out when enough of the rest are relevant.
+    subject = subject_of(state.get("plan") or tasks)
+    relevant = [pair for pair in ranked if on_subject(pair[1], subject)]
+    strays = [pair for pair in ranked if not on_subject(pair[1], subject)]
+    ranked = relevant if len(relevant) >= ENOUGH else relevant + strays
     today, added = date.today().isoformat(), []
     for task, result in ranked:
         if len(existing) + len(added) >= budget:
@@ -173,6 +241,10 @@ async def researcher_node(state: AgentState) -> dict:
         )
     sources = existing + added
     if not sources:
+        if trouble and not answered:
+            raise ResearchError(
+                "The scholarly indexes did not answer. Check your internet connection and try again in a few minutes."
+            )
         raise ResearchError(
             "No usable sources were retrieved. Reword the question, or allow more source types."
         )
@@ -195,9 +267,11 @@ async def researcher_node(state: AgentState) -> dict:
             {
                 "node": "researcher",
                 "title": "Gathered sources" if first_round else "Searched again for what was open",
-                "detail": f"{len(added)} new sources from {len(requests)} searches; {opened} opened in full text.",
+                "detail": f"{len(added)} new sources from {len(requests)} searches; {opened} opened in full text."
+                + trouble_note(trouble, answered),
                 "round": round_number,
                 "search_calls": len(requests),
+                "unanswered": {ENGINE_NAMES[engine]: count for engine, count in trouble.items()},
                 "vectors": [] if first_round else tasks,
                 "sources": [
                     {

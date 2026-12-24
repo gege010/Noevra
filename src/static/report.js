@@ -76,6 +76,18 @@ function renderStats() {
   $("reportStats").textContent =
     `${counts.length ? "" : "No claims were checked. "}${plural(report.sources.length, "source")} collected at ${report.depth || "standard"} depth, ${formatDate(report.generated_at)}.`;
 }
+/* What the search itself could not reach, so a gap is not mistaken for an absence. */
+function searchGaps() {
+  const { sources, step_logs } = state.report;
+  const silent = new Set(step_logs.flatMap((log) => Object.keys(log.unanswered || {})));
+  const lanes = Object.entries(window.NoevraMap.LANES)
+    .filter(([lane]) => sources.some((s) => s.lane) && !sources.some((s) => s.lane === lane))
+    .map(([, { label }]) => label.toLowerCase());
+  return [
+    silent.size && `${[...silent].join(" and ")} did not answer every search, so relevant studies may be missing.`,
+    lanes.length && `No source was found for ${lanes.join(" or ")}.`,
+  ].filter(Boolean);
+}
 function renderWarning() {
   const review = lastLog("reviewer").critique || {};
   let text = "";
@@ -89,10 +101,13 @@ function renderWarning() {
     text = "The automated review did not finish. Check the passages before you rely on this.";
   else if (review.verdict && review.verdict !== "ACCEPTED")
     text = "The reviewer still had reservations about the wording when this report was finished.";
-  $("reportWarning").hidden = !text;
-  $("reportWarning").innerHTML = text
-    ? `${esc(text)}${review.weaknesses?.length ? ' <button class="text-button" type="button" data-open-tab="Process">See what it found</button>' : ""}`
-    : "";
+  const notes = searchGaps().map((gap) => `<p>${esc(gap)}</p>`);
+  if (text)
+    notes.unshift(
+      `<p>${esc(text)}${review.weaknesses?.length ? ' <button class="text-button" type="button" data-open-tab="Process">See what it found</button>' : ""}</p>`,
+    );
+  $("reportWarning").hidden = !notes.length;
+  $("reportWarning").innerHTML = notes.join("");
 }
 function renderArticle() {
   const { html, toc } = renderMarkdown(state.report.report_markdown);
@@ -102,7 +117,7 @@ function renderArticle() {
   if (article.firstElementChild?.tagName === "H1") article.firstElementChild.remove();
   article.querySelectorAll("[data-citation]").forEach((button) => {
     const source = state.report.sources[button.dataset.citation - 1];
-    if (source) button.title = source.title || "";
+    if (source) button.setAttribute("aria-label", `Source ${button.dataset.citation}: ${source.title || "untitled"}`);
     else button.replaceWith(`[${button.dataset.citation}]`);
   });
   $("reportToc").innerHTML = toc.length
@@ -192,7 +207,7 @@ function showInspector(kind, index) {
       $("inspector").querySelector(".inspector-map"),
       state.report.sources,
       claims(),
-      { onSelect: (n) => showInspector("claim", n) },
+      { onSelect: (n) => showInspector("claim", n), onSource: (n) => showInspector("source", n) },
     );
     return;
   }
@@ -220,6 +235,7 @@ function renderEvidence() {
     .filter(({ claim }) => filter === "all" || window.NoevraMap.known(claim.status) === filter);
   const map = $("evidenceMap");
   state.evidenceMap = window.NoevraMap.mount(map, state.report.sources, claims(), {
+    onSource: (index) => showInspector("source", index),
     onSelect: (index) => {
       if (!document.querySelector(`#evidenceList [data-claim-card="${index}"]`)) {
         state.evidenceFilter = "all";
@@ -385,6 +401,16 @@ async function exportReport(button) {
 async function copyReport() {
   try {
     await navigator.clipboard.writeText(state.report.report_markdown);
+    const button = $("copyReportBtn"),
+      label = button.querySelector("span"),
+      mark = button.querySelector("use");
+    label.textContent = "Copied";
+    mark.setAttribute("href", "#i-check");
+    clearTimeout(state.copyTimer);
+    state.copyTimer = setTimeout(() => {
+      label.textContent = "Copy";
+      mark.setAttribute("href", "#i-copy");
+    }, 2000);
     notify("Report copied as Markdown.");
   } catch {
     notify("This browser blocked copying. Export the Markdown file instead.", true);
@@ -396,8 +422,11 @@ function setReportTab(name, focus = false) {
     tab.setAttribute("aria-selected", String(active));
     tab.tabIndex = active ? 0 : -1;
     $("panel" + tab.dataset.tab).hidden = !active;
-    if (active && focus) tab.focus();
+    if (active && focus) tab.focus({ preventScroll: true });
   });
+  // The bar stays in reach while reading, so a new view starts at its own top.
+  const start = $("reportBody").getBoundingClientRect().top + scrollY - document.querySelector(".report-bar").offsetHeight - 60;
+  if (scrollY > start) scrollTo({ top: start, behavior: "instant" });
 }
 function bindReport() {
   $("reportView").querySelector("[role=tablist]").addEventListener("keydown", (event) => {

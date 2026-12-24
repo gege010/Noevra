@@ -20,6 +20,8 @@ GROUPS = 4
 
 
 def main() -> int:
+    # A Windows console may not know every character a failing test prints.
+    sys.stdout.reconfigure(errors="replace")
     python = [sys.executable, "-m"]
     tests = sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests/unit").glob("test_*.py"))
     # Each group has its own process, and so its own temporary database and settings.

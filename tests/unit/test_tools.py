@@ -1,7 +1,9 @@
 """Unit tests for research tools."""
 
+import httpx
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
+from src.agents import tools
 from src.agents.tools import tavily_search, arxiv_search
 
 
@@ -83,3 +85,64 @@ async def test_arxiv_search_parses_atom():
         assert results[0]["title"] == "Test Paper Title"
         assert results[0]["authors"] == ["John Doe", "Jane Smith"]
         assert results[0]["source_type"] == "arxiv"
+
+
+@pytest.fixture
+def quiet_indexes(monkeypatch):
+    monkeypatch.setattr(tools, "_resting", {})
+    monkeypatch.setattr(tools, "_next_turn", {})
+    monkeypatch.setattr(tools.asyncio, "sleep", AsyncMock())
+
+
+@pytest.mark.asyncio
+async def test_a_refusal_is_reported_and_the_index_is_left_alone(quiet_indexes):
+    calls = []
+
+    def handler(request):
+        calls.append(request.url.host)
+        return httpx.Response(429, headers={"Retry-After": "35"})
+
+    real = httpx.AsyncClient
+    with patch(
+        "src.agents.tools.httpx.AsyncClient",
+        side_effect=lambda **_: real(transport=httpx.MockTransport(handler)),
+    ):
+        for _ in range(2):
+            with pytest.raises(tools.SearchUnavailable):
+                await tools.openalex_search("four day week")
+    assert calls == ["api.openalex.org"]
+
+
+@pytest.mark.asyncio
+async def test_a_brief_refusal_is_retried(quiet_indexes):
+    answers = [httpx.Response(429), httpx.Response(200, json={"message": {"items": []}})]
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda request: answers.pop(0)))
+    with patch("src.agents.tools.httpx.AsyncClient", return_value=client):
+        assert await tools.crossref_search("four day week") == []
+    assert not answers
+
+
+@pytest.mark.asyncio
+async def test_open_copies_are_matched_by_their_own_doi_and_read_without_references(quiet_indexes):
+    body = "Weight fell by 3.1 kg in the fasting group <xref ref-type='bibr'>4</xref> over twelve months of follow up."
+    article = """<article><front><article-id pub-id-type="doi">{doi}</article-id></front>
+    <body><sec><p>{body}</p></sec></body><back><ref-list><p>{ref}</p></ref-list></back></article>"""
+    xml = "".join(
+        article.format(doi=doi, body=body, ref="A cited paper with 10.1/own in it. " * 3)
+        for doi in ("10.1/OWN", "10.1/other")
+    )
+
+    def handler(request):
+        if "esearch" in request.url.path:
+            return httpx.Response(200, json={"esearchresult": {"idlist": ["1", "2"]}})
+        return httpx.Response(200, text=xml)
+
+    real = httpx.AsyncClient
+    with patch(
+        "src.agents.tools.httpx.AsyncClient",
+        side_effect=lambda **_: real(transport=httpx.MockTransport(handler)),
+    ):
+        texts = await tools.open_full_texts(["10.1/own"])
+    assert texts == {
+        "10.1/own": "Weight fell by 3.1 kg in the fasting group over twelve months of follow up."
+    }

@@ -191,14 +191,14 @@
         const [x, y] = p.map((n) => Number(n.toFixed(1)));
         const cited = used.has(s.source_id);
         const out = mix(CENTER, p, 1 + 21 / distance(CENTER, p));
-        return `<g class="station${cited ? " used" : ""}" data-source="${esc(s.source_id)}"><title>${esc(s.title)}</title><circle cx="${x}" cy="${y}" r="${cited ? 5 : 4}"/>${cited ? `<text x="${out[0].toFixed(1)}" y="${(out[1] + 5).toFixed(1)}" text-anchor="middle">${index + 1}</text>` : ""}</g>`;
+        return `<g class="station${cited ? " used" : ""}" data-source="${esc(s.source_id)}" data-index="${index}">${interactive ? `<circle class="hit" cx="${x}" cy="${y}" r="13"/>` : `<title>${esc(s.title)}</title>`}<circle class="dot" cx="${x}" cy="${y}" r="${cited ? 5 : 4}"/>${cited ? `<text x="${out[0].toFixed(1)}" y="${(out[1] + 5).toFixed(1)}" text-anchor="middle">${index + 1}</text>` : ""}</g>`;
       })
       .join("");
     const labels = ORDER.map((lane, n) => {
       const [x, y, anchor] = LANES[lane].text;
       return `<text class="lane-name" x="${x}" y="${y}" text-anchor="${anchor}">${LANES[lane].label}${counts[n] ? ` <tspan>${counts[n]}</tspan>` : ""}</text>`;
     }).join("");
-    return `<svg class="evidence-map${animate ? " animate" : ""}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="${interactive ? "group" : "img"}" aria-label="Evidence map. ${esc(describe(sources, claims))}"><path class="frame" d="${outline(1)}"/>${[0.66, 0.33].map((scale) => `<path class="band" d="${outline(scale)}"/>`).join("")}${lines.join("")}${stations}${labelled || !sources.length ? labels : ""}${marks.join("")}</svg>`;
+    return `<svg class="evidence-map${animate ? " animate" : ""}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="${interactive ? "group" : "img"}" aria-label="Evidence map. ${esc(describe(sources, claims))}"><path class="frame" d="${outline(1)}"/><path class="sweep" d="${outline(1)}" pathLength="1"/>${[0.66, 0.33].map((scale) => `<path class="band" d="${outline(scale)}"/>`).join("")}${lines.join("")}${stations}${labelled || !sources.length ? labels : ""}${marks.join("")}</svg>`;
   }
 
   function mount(host, sources, claims, options = {}) {
@@ -209,7 +209,7 @@
         : '<p class="map-reading"></p>');
     const drawing = host.querySelector("svg"),
       reading = host.querySelector(".map-reading");
-    const resting = options.caption || "Point at a claim to see its sightlines.";
+    const resting = options.caption || "Choose a claim or a source to see what connects them.";
     if (!reading) return { select() {} };
     let selected = null;
     function show(index) {
@@ -226,6 +226,30 @@
         ? `${statusMark(claim.status)}<span>${esc(claim.claim)}</span>`
         : esc(resting);
     }
+    /* A source lights every claim it bears on, for or against. */
+    function showSource(index) {
+      const id = sources[index].source_id;
+      const met = new Set(
+        claims.flatMap((claim, n) => (id && bearing(claim).some((e) => e.source_id === id) ? [n] : [])),
+      );
+      drawing.classList.add("focused");
+      drawing.querySelectorAll(".claim-point").forEach((n) =>
+        n.classList.toggle("on", met.has(Number(n.dataset.claim))),
+      );
+      drawing.querySelectorAll(".sight").forEach((n) => n.classList.toggle("on", n.dataset.source === id));
+      drawing.querySelectorAll(".station").forEach((n) =>
+        n.classList.toggle("on", Number(n.dataset.index) === index),
+      );
+      reading.innerHTML = `<b>${index + 1}</b><span>${esc(sources[index].title || "Untitled source")}<small>${met.size ? `Bears on ${met.size} claim${met.size === 1 ? "" : "s"}` : "Read, but no claim rests on it"}</small></span>`;
+    }
+    const station = (event) => event.target.closest(".station");
+    drawing.addEventListener("pointerover", (event) => {
+      if (station(event)) showSource(Number(station(event).dataset.index));
+      else if (!event.target.closest(".claim-point")) show(selected);
+    });
+    drawing.addEventListener("click", (event) => {
+      if (station(event)) options.onSource?.(Number(station(event).dataset.index));
+    });
     const at = (event) => {
       const node = event.target.closest(".claim-point");
       return node ? Number(node.dataset.claim) : null;

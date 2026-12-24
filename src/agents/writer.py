@@ -27,16 +27,23 @@ Rules:
 3. Give the finding, its size, the population or setting, and the kind of study, when the ledger has them.
    Name the place and population only as that source's own passage or title gives them.
 4. Where a claim is contested, present both sides, cite both, and say what might explain the difference.
-5. Say plainly what the evidence does not settle. Never present an unverified or stale claim as fact.
+5. Say plainly what the evidence does not settle. An unverified or stale claim is not a finding: never report it, cite it or give its numbers, and mention its subject only as an open question.
 6. Use a table only when it compares three or more studies or options on the same terms.
-7. Plain, exact prose in short paragraphs. No hype, no filler, no remarks about the report itself, no bibliography."""
+7. Plain, exact prose in short paragraphs. No hype, no filler, no remarks about the report itself, no bibliography.
+8. The reader never sees the ledger. Do not mention it, its statuses or its codes."""
+
+
+def told(claim: dict) -> str | None:
+    """An unconfirmed claim may name what is open, but its figures must never reach the report."""
+    text = claim.get("claim") or ""
+    settled = claim.get("status") in ("supported", "contested")
+    return text if settled or not re.search(r"\d", text) else None
 
 
 def ledger_view(ledger: list[dict], numbers: dict[str, int], limit: int) -> list[dict]:
     return [
         {
-            "claim_id": claim.get("claim_id"),
-            "claim": claim.get("claim"),
+            "claim": told(claim),
             "status": claim.get("status", "unverified"),
             "sub_question": claim.get("question") or None,
             "passages": [
@@ -55,6 +62,12 @@ def ledger_view(ledger: list[dict], numbers: dict[str, int], limit: int) -> list
         }
         for claim in ledger
     ]
+
+
+def without_codes(draft: str) -> str:
+    """Drop working identifiers such as [C-03]; they mean nothing outside this program."""
+    code = r"[CS]-\d{2,3}"
+    return re.sub(rf"[ \t]*[\[(]\s*{code}(?:\s*[,;]\s*{code})*\s*[\])]", "", draft)
 
 
 def opening_problem(draft: str) -> str:
@@ -82,7 +95,8 @@ def citation_problem(draft: str, allowed: set[int], ledger: list[dict]) -> str:
         }
         used = [bool(numbers & cited) for numbers in sides.values()]
         if any(used) and not all(used):
-            return f"It reports only one side of the contested claim {claim['claim_id']}. Cite both sides."
+            text = claim["claim"]
+            return f"It reports only one side of a contested claim: {text} Cite both sides."
     return ""
 
 
@@ -123,7 +137,7 @@ then one ## section for each sub-question, with a heading that says what was fou
 Claim ledger:
 {json.dumps(ledger_view(ledger, numbers, QUOTE_LIMITS[level]), ensure_ascii=False)}
 
-Coverage of sub-questions: {json.dumps(state.get("coverage", []), ensure_ascii=False)}
+Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "status": row.get("status")} for row in state.get("coverage", [])], ensure_ascii=False)}
 
 {len(references)} retrieved source records; metadata is not claim verification. Citable numbers:
 {records}
@@ -222,7 +236,7 @@ async def compose(state: AgentState, prompt) -> str:
         raise ResearchError("The writing model did not complete the report.") from None
     if truncated(response):
         raise ResearchError("The model stopped before finishing the report. Choose a lower depth.")
-    draft = normalise_citations(message_text(response.content))
+    draft = without_codes(normalise_citations(message_text(response.content)))
     # The reference list is generated from records, so any model-written one is dropped.
     draft = re.split(
         r"(?im)^(?:#{1,6}|\*\*)\s*(?:\d+\.?\s*)?(?:references|daftar pustaka|referensi|bibliography)\b.*$",

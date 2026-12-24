@@ -88,6 +88,22 @@ def page_text(html: str) -> str:
     )
 
 
+def article_text(xml: str) -> str:
+    """Body text of one article in the format public archives use (JATS)."""
+    soup = BeautifulSoup(xml, "html.parser")
+    if not soup.body:
+        return ""
+    for tag in soup.body(["table-wrap", "fig", "ref-list", "supplementary-material"]):
+        tag.extract()
+    for tag in soup.body.select("xref[ref-type=bibr]"):
+        tag.extract()
+    blocks = [" ".join(node.get_text(" ", strip=True).split()) for node in soup.body.find_all("p")]
+    # Without their numbers, citations leave empty brackets behind.
+    text = " ".join(block for block in blocks if len(block) >= 60)
+    text = re.sub(r"\s*[\[(][\s,;–-]*[\])]", "", text)
+    return re.sub(r"\s+([.,;:)\]])", r"\1", text)
+
+
 async def read_page(url: str) -> str:
     """Readable text of a public HTML page, or an empty string when it cannot be read."""
     try:

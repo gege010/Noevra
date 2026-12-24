@@ -1,4 +1,7 @@
+from types import SimpleNamespace
 from unittest.mock import patch, AsyncMock
+
+import pytest
 from fastapi.testclient import TestClient
 from src.main import app
 
@@ -70,3 +73,17 @@ def test_library_map_keeps_lanes_and_only_passages_that_bear_on_a_claim():
     assert drawn["lanes"] == ["primary", "counter"]
     assert drawn["claims"] == [["contested", [0], [1]], ["unverified", [], []]]
     assert _small_map(sources, []) is None
+
+
+@pytest.mark.asyncio
+async def test_stream_asks_a_new_reader_to_look_at_once():
+    """The first step may finish before the page subscribes to later ones."""
+    from src.api.v1.research import stream_job_telemetry
+
+    job = SimpleNamespace(id="job", status="researching", error=None)
+    with patch("src.api.v1.research.ResearchService") as service:
+        service.return_value.get_job = AsyncMock(return_value=job)
+        response = await stream_job_telemetry("job", db=None)
+        first = await anext(response.body_iterator)
+        await response.body_iterator.aclose()
+    assert first["event"] == "status"

@@ -50,6 +50,7 @@ class ResearchStatus(BaseModel):
     depth: str | None = None
     trace_url: str | None = None
     error: str | None = None
+    created_at: datetime | None = None
     step_logs: list[dict[str, Any]] = Field(default_factory=list)
 
 
