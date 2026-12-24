@@ -24,8 +24,8 @@ const state = {
   deleting: null,
 };
 const DEPTHS = {
-  quick: "One round of searches and a short report. About 2 to 9 minutes.",
-  standard: "More searches, then another round for whatever is still open. About 3 to 15 minutes.",
+  quick: "One round of searches and a short report. About 3 to 12 minutes.",
+  standard: "More searches, then another round for whatever is still open. About 5 to 15 minutes.",
   deep: "The most searches, up to three rounds and more sources read in full. About 8 to 30 minutes.",
 };
 const ENGINES = {

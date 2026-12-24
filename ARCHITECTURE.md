@@ -42,7 +42,7 @@ Every model takes the same steps: it plans, chooses its papers from titles and a
 
 A long paper is cut to its opening, where the methods stand, and the parts nearest the question that carry figures. Study details pass through `evidence.locate` like any quote. The reviewer is told which established findings the draft never cites. No profile relaxes a rule about evidence.
 
-Claude Code and Codex are asked for more thought when writing and at deep depth. Deep research may take twice `RESEARCH_TIMEOUT_SECONDS`; no new round starts after 45% of the time, and no redraft after 65%.
+Claude Code and Codex are asked for more thought when writing and at deep depth. Deep research may take twice `RESEARCH_TIMEOUT_SECONDS`; no new round starts after 45% of the time, and no redraft after 55%. If time still runs out, the last complete draft is kept and marked.
 
 `REVISION_MAX` can lower the redrafts. Every model call goes through `calls.py`, which waits out rate limits, shortens prompts that are too long and repairs invalid JSON once.
 
