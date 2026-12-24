@@ -54,6 +54,8 @@ class AgentState(TypedDict):
     status: Literal[
         "planning", "researching", "verifying", "writing", "reviewing", "done", "failed"
     ]
+    started_at: float
+    time_limit: int  # seconds; 0 means none
     trace_url: str | None
     error: str | None
     job_id: str | None
@@ -113,6 +115,8 @@ def default_state(
         next_node=None,
         step_logs=[],
         status="planning",
+        started_at=0.0,
+        time_limit=0,
         trace_url=None,
         error=None,
         job_id=job_id,

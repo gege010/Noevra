@@ -5,6 +5,8 @@ docs/*
 # Databases and generated reports (tracked examples are preserved)
 /data/
 *.db
+*.db-wal
+*.db-shm
 venv/
 __pycache__/
 *.py[cod]

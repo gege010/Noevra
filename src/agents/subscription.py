@@ -266,6 +266,7 @@ def explain(provider: str, detail: str, status: int | None = None) -> Exception:
 class SubscriptionChatModel(BaseChatModel):
     provider: str
     model: str
+    effort: str = "medium"
 
     @property
     def _llm_type(self):
@@ -286,7 +287,7 @@ class SubscriptionChatModel(BaseChatModel):
                 "--model",
                 self.model,
                 "--effort",
-                "medium",
+                self.effort,
                 "--tools",
                 "",
                 "--strict-mcp-config",
@@ -305,6 +306,7 @@ class SubscriptionChatModel(BaseChatModel):
             path.write_text(system, encoding="utf-8")
         settings = [
             *(f"features.{name}=false" for name in CODEX_FEATURES),
+            f'model_reasoning_effort="{self.effort}"',
             'approval_policy="never"',
             'web_search="disabled"',
             "project_doc_max_bytes=0",
@@ -392,7 +394,7 @@ class SubscriptionChatModel(BaseChatModel):
         return ChatResult(generations=[ChatGeneration(message=message)])
 
 
-def create(provider: str, model: str) -> SubscriptionChatModel:
+def create(provider: str, model: str, effort: str = "medium") -> SubscriptionChatModel:
     if not MODEL_NAME.fullmatch(model or ""):
         raise ValueError("Choose a model from the list")
-    return SubscriptionChatModel(provider=provider, model=model)
+    return SubscriptionChatModel(provider=provider, model=model, effort=effort)

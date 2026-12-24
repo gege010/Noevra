@@ -3,10 +3,12 @@
 from __future__ import annotations
 import asyncio
 from functools import lru_cache
+import time
 from typing import Any
 import structlog
 from sqlalchemy.ext.asyncio import AsyncSession
 from src.agents.calls import ResearchError, notifier
+from src.agents.capacity import time_limit
 from src.agents.state import default_state
 from src.repositories.job_repository import JobRepository
 from src.config import get_settings
@@ -174,6 +176,8 @@ class ResearchService:
                 guidance=guidance,
                 plan=plan,
             )
+            limit = time_limit(depth, settings.research_timeout_seconds)
+            state |= {"started_at": time.monotonic(), "time_limit": limit}
 
             from src.agents.supervisor import get_supervisor_graph
 
@@ -209,19 +213,19 @@ class ResearchService:
 
             notifier.set(relay)
             with tracing(allowed=not api_key):
-                final_state = await asyncio.wait_for(
-                    run_graph(), timeout=settings.research_timeout_seconds
-                )
+                final_state = await asyncio.wait_for(run_graph(), timeout=limit)
 
             draft = final_state.get("draft", "")
             raw_sources = final_state.get("sources", [])
             evidence_matrix = final_state.get("evidence_matrix", [])
             step_logs = final_state.get("step_logs", [])
 
-            sources_json = []
-            for s in raw_sources:
-                if isinstance(s, dict):
-                    sources_json.append(s)
+            # The papers' text served its purpose; the passages that count are in the ledger.
+            sources_json = [
+                {key: value for key, value in source.items() if key != "excerpts"}
+                for source in raw_sources
+                if isinstance(source, dict)
+            ]
 
             trace_url = final_state.get("trace_url")
 

@@ -26,7 +26,7 @@ Open **http://127.0.0.1:8000**. The first launch downloads dependencies into a p
 ## Run your first investigation
 
 1. Open **Settings**, then **Connections**. Choose how Noevra reaches a language model: a Claude or ChatGPT plan you already have, a provider key, or your own model. A running Ollama or another OpenAI-compatible endpoint also works.
-2. Type a question and choose a depth. Quick takes about 1 to 3 minutes, standard 2 to 6, deep 5 to 15.
+2. Type a question and choose a depth. Quick takes about 2 to 9 minutes, standard 3 to 15, deep 8 to 30. Stronger models read more and take longer.
 3. Choose **Start research**, or **Review the plan first** to edit the sub-questions and searches.
 4. Read the report. Choose a citation to see its passage, or open **Evidence** to see how the claims and sources connect.
 5. Find it again in **Library**. **Export** offers PDF, Markdown and BibTeX.

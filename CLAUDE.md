@@ -27,6 +27,7 @@ Set `PYTHONUTF8=1` when a script prints report text. Restart the server after ch
 1. **Start from ROADMAP.md.** Take an open item or the owner's request, and read the module that owns it.
 2. **Change the owner, not the symptom.** ARCHITECTURE.md lists which module owns what.
 3. **For agent changes, test two ways.** Add a deterministic test in `tests/unit/test_research_loop.py` with a fake model, then run one real question at quick depth and read the report against its passages. Passing tests do not show that the research is good.
+   Limits and guidance for capable models live in `capacity.py` and the `*_WIDE` prompts. A change to the loop is tried on one small model and one capable one.
 4. **For interface changes, look at it.** Check 1440, 900 and 375 pixels wide, both themes, and the keyboard.
 5. **Run `scripts/check.py`, update ROADMAP.md, commit.**
 

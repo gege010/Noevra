@@ -7,17 +7,17 @@ import json
 import structlog
 
 from src.agents.calls import ask_json
+from src.agents.capacity import capacity, time_for_more
 from src.agents.contracts import ReviewOutput
 from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.llm_factory import create_llm
 from src.agents.references import cited_numbers
 from src.agents.state import AgentState
-from src.agents.writer import ledger_view
+from src.agents.writer import ledger_view, left_out, studies_view
 from src.config import get_settings
 
 logger = structlog.get_logger()
 
-REVISIONS = {"quick": 0, "standard": 1, "deep": 2}
 MINIMUM_WORDS = 120
 
 REVIEWER_SYSTEM = """You review a research report before its reader relies on it. You did not write it.
@@ -33,12 +33,20 @@ Accept with a score of 7.5 or more when a careful reader would not be misled.
 Otherwise ask for a revision and name the exact sentence and what is wrong with it."""
 
 
+REVIEWER_WIDE = """
+5. Reasoning: does the draft weigh the studies by design, size and directness, and explain why results differ, or does it only list them? Is a finding that matters most to the question missing or buried although the ledger has it?
+6. Prose: name any passage a senior editor would send back: a paragraph that reports papers one by one, a hedge repeated, a sentence that says nothing, a number without its comparison.
+
+Points 5 and 6 justify a revision only when fixing them would clearly serve the reader. Put the most serious weakness first."""
+
+
 async def reviewer_node(state: AgentState) -> dict:
     draft = state.get("draft", "")
     logs = state.get("step_logs", [])
     revisions = state.get("revision_count", 0)
+    room = capacity(state)
     allowed_revisions = min(
-        REVISIONS.get(state.get("depth", "standard"), 1),
+        room.redrafts.get(state.get("depth", "standard"), 1) if time_for_more(state, 0.65) else 0,
         get_settings().revision_max,
         max(0, state.get("max_iterations", 3) - 1),
     )
@@ -82,7 +90,7 @@ async def reviewer_node(state: AgentState) -> dict:
     cited = cited_numbers(draft)
 
     def prompt(level: int) -> str:
-        ledger = ledger_view(state.get("evidence_matrix", []), numbers, (300, 180, 100)[level])
+        ledger = ledger_view(state.get("evidence_matrix", []), numbers, room.quotes[level] * 3 // 4)
         titles = "\n".join(
             f"[{i}] {s.get('title', '')[:160]}"
             for i, s in enumerate(state.get("sources", []), 1)
@@ -94,11 +102,14 @@ Sub-questions and coverage: {json.dumps([{"question": row.get("question"), "stat
 Claim ledger with the passages behind each source number:
 {json.dumps(ledger, ensure_ascii=False)}
 
+Established findings from sources the draft never cites. Most may be minor. If one changes or limits the answer, leaving it out misleads: {json.dumps(left_out(ledger, cited), ensure_ascii=False)}
+
 Titles of the cited sources:
 {titles}
+{studies_view(state.get("sources", []), cited) if room.wide else ""}
 
 Draft:
-{draft[: (14000, 9000, 6000)[level]]}
+{draft[: room.draft_text[level]]}
 
 Return only this JSON:
 {{
@@ -116,7 +127,7 @@ Return only this JSON:
         review = await ask_json(
             create_llm,
             state,
-            REVIEWER_SYSTEM + UNTRUSTED_DATA,
+            REVIEWER_SYSTEM + (REVIEWER_WIDE if room.wide else "") + UNTRUSTED_DATA,
             prompt,
             ReviewOutput,
             max_tokens=2000,
@@ -145,9 +156,11 @@ Return only this JSON:
             "Finished with reservations. The remaining weaknesses are listed for you.",
             score,
         )
-    can_search = len(state.get("sources", [])) < state.get("sources_limit", 20) and state.get(
-        "current_iteration", 0
-    ) < state.get("max_iterations", 10)
+    can_search = (
+        state.get("depth") != "quick"
+        and len(state.get("sources", [])) < state.get("sources_limit", 20)
+        and state.get("current_iteration", 0) < state.get("max_iterations", 10)
+    )
     search = review.needs == "evidence" and can_search
     return finish(
         critique,
@@ -156,6 +169,11 @@ Return only this JSON:
         else "Sent back to correct the wording.",
         score,
         status="researching" if search else "writing",
-        gap_analysis=review.actionable_gaps or "; ".join(review.weaknesses)[:600],
+        # Search needs the missing keywords; the writer needs every fault that was found.
+        gap_analysis=review.actionable_gaps or "; ".join(review.weaknesses)[:600]
+        if search
+        else "\n".join(
+            [*review.weaknesses, *([review.actionable_gaps] if review.needs == "writing" else [])]
+        )[:4000],
         revision_count=revisions + 1,
     )

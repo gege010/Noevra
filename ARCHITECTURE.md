@@ -27,13 +27,22 @@ planner -> researcher -> verifier -> second reading -+-> writer* -> reviewer -> 
 
 \* The writer step also compares its draft with the sources before anyone reviews it.
 
-Depth sets the limits:
+Every model takes the same steps: it plans, chooses its papers from titles and abstracts, reads methods and results, records how each study was done, writes from that, and revises its own draft. Two things set the size of the steps: the depth, and the connection's profile in `capacity.py`. Groq, Ollama, a custom endpoint and OpenRouter's free models meter tokens or run on small machines, so they get the compact profile. Claude and ChatGPT plans and the other API providers get the wide one.
 
-| Depth | Searches | Rounds of checking | Pages opened per round | Redrafts |
-| --- | --- | --- | --- | --- |
-| Quick | 3 | 1 | 3 | 0 |
-| Standard | 5 | 2 | 6 | 1 |
-| Deep | 8 | 3 | 10 | 2 |
+| | Compact: quick / standard / deep | Wide: quick / standard / deep |
+| --- | --- | --- |
+| Searches | 4 / 6 / 8 | 5 / 8 / 12 |
+| Rounds of checking | 1 / 2 / 3 | 1 / 2 / 3 |
+| Pages opened per round | 4 / 6 / 10 | 6 / 10 / 16 |
+| Redrafts | 1 / 1 / 2 | 1 / 1 / 2 |
+| Text kept of an opened paper | 6,000 characters | 24,000 characters |
+| Papers read in one call | A few, up to 10,000 characters | Up to 6, up to 75,000 characters |
+| Guidance | Short steps (`*_STEPS`) | A specialist's brief (`*_WIDE`) |
+| Another round starts when | A sub-question is open | A sub-question is open or rests on one source |
+
+A long paper is cut to its opening, where the methods stand, and the parts nearest the question that carry figures. Study details pass through `evidence.locate` like any quote. The reviewer is told which established findings the draft never cites. No profile relaxes a rule about evidence.
+
+Claude Code and Codex are asked for more thought when writing and at deep depth. Deep research may take twice `RESEARCH_TIMEOUT_SECONDS`; no new round starts after 45% of the time, and no redraft after 65%.
 
 `REVISION_MAX` can lower the redrafts. Every model call goes through `calls.py`, which waits out rate limits, shortens prompts that are too long and repairs invalid JSON once.
 
@@ -50,6 +59,7 @@ Depth sets the limits:
 | `src/services/job_runtime.py` | Bound admission/concurrency, retain task ownership, interrupt work and close tasks on shutdown. |
 | `src/services/research_service.py` | Execute the research graph and coordinate durable status/results with transient events. Graph imports are deferred until work starts. |
 | `src/agents/` | The research loop above. `llm_factory.py` is the only place that constructs a provider client. |
+| `src/agents/capacity.py` | How much each connection can read, check and write at once, and how long a run may take. The only place for limits that depend on the model. |
 | `src/agents/subscription.py` | Claude and ChatGPT plans. Runs the installed Claude Code or Codex once per model call, with no tools, no project files and no API keys in its environment, and turns its errors into advice. Codex answers made with a tool are discarded. Off in production. |
 | `src/services/report_service.py`, `bibliography.py` | Typeset the PDF and write BibTeX from source records. |
 | `src/repositories/` | Persist jobs, settings without credentials, reports, source records and evidence. |

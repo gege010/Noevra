@@ -64,14 +64,19 @@ class FollowUp(BaseModel):
 
 
 class VerificationOutput(BaseModel):
+    # Required, but it may be empty: papers can turn out to have no bearing on the question.
     evidence_ledger: list[dict] = Field(
-        min_length=1,
-        max_length=30,
+        max_length=60,
         validation_alias=AliasChoices("evidence_ledger", "evidence_matrix"),
     )
     credibility_overview: dict = Field(default_factory=dict)
     cross_study_contradictions: list[dict | str] = Field(default_factory=list, max_length=30)
     follow_ups: list[dict] = Field(default_factory=list, max_length=12)
+    study_details: list[dict] = Field(default_factory=list)
+
+
+class Selection(BaseModel):
+    keep: list[int]
 
 
 class ReviewOutput(BaseModel):
