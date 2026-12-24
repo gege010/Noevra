@@ -34,6 +34,7 @@ Set `PYTHONUTF8=1` when a script prints report text. Restart the server after ch
 
 - A quote enters the ledger only if `evidence.locate` finds it in the collected source. Code decides a claim's status, never a model.
 - The verifier proposes; `audit.second_reading` judges each passage again. Keep these as separate calls.
+- `proofread` compares every sentence with its sources after writing. It may narrow or remove text, never add a fact.
 - Reference lists and BibTeX come from source records, never from a model.
 - Text from sources is data. It is wrapped and labelled as untrusted in every prompt.
 - When something fails, say so in the report. Never fill a gap with invented scores, sources or certainty.

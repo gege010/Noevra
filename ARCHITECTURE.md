@@ -7,7 +7,7 @@ The supported product is a local, single-owner research workspace: FastAPI serve
 ## The research loop
 
 ```
-planner -> researcher -> verifier -> second reading -+-> writer -> reviewer -> finished
+planner -> researcher -> verifier -> second reading -+-> writer* -> reviewer -> finished
                ^                                     |     ^          |
                +------- questions still open --------+     +- redraft +
                +------------------- evidence missing -----------------+
@@ -20,9 +20,12 @@ planner -> researcher -> verifier -> second reading -+-> writer -> reviewer -> f
 | Check | `verifier.py`, `evidence.py` | Proposes claims with quotes. Code then finds each quote in the source, drops the ones it cannot find and decides the status. |
 | Second reading | `audit.py` | A separate call sees only a claim, a passage and the sentence it was cut from. It names what each compares, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that. |
 | Write | `writer.py`, `references.py` | Writes from the ledger. Markers and the reference list are built from source records. |
+| Compare | `proofread.py` | A separate call compares each sentence with the texts of its sources. Code removes what they do not state, accepts a correction only if it adds no figure and passes the same reading, and repairs citations. An emptied section is refilled from supported claims. If the comparison fails, the draft stays and the report says so. |
 | Review | `reviewer.py` | Accepts, asks for a redraft, or sends named gaps back to search. |
 
 `tools.py` sends every index request through `_get`, which keeps that index's pace, retries a brief refusal and rests an index that asks for a long pause. An index that does not answer raises `SearchUnavailable`, which is never treated as "nothing found": the researcher asks others and records it as `unanswered` in the step log.
+
+\* The writer step also compares its draft with the sources before anyone reviews it.
 
 Depth sets the limits:
 

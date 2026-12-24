@@ -101,6 +101,9 @@ function renderWarning() {
     text = "The automated review did not finish. Check the passages before you rely on this.";
   else if (review.verdict && review.verdict !== "ACCEPTED")
     text = "The reviewer still had reservations about the wording when this report was finished.";
+  const proof = lastLog("writer").proofread;
+  if (!text && proof && !proof.complete)
+    text = "Not every sentence could be compared with its sources. Check the passages before you rely on this.";
   const notes = searchGaps().map((gap) => `<p>${esc(gap)}</p>`);
   if (text)
     notes.unshift(

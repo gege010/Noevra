@@ -10,6 +10,7 @@ import structlog
 from src.agents.calls import ResearchError, ask, message_text, truncated
 from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.llm_factory import create_llm
+from src.agents.proofread import Headings, proofread, summary
 from src.agents.references import cited_numbers, format_reference, normalise_citations
 from src.agents.state import AgentState
 
@@ -64,10 +65,18 @@ def ledger_view(ledger: list[dict], numbers: dict[str, int], limit: int) -> list
     ]
 
 
-def without_codes(draft: str) -> str:
-    """Drop working identifiers such as [C-03]; they mean nothing outside this program."""
-    code = r"[CS]-\d{2,3}"
-    return re.sub(rf"[ \t]*[\[(]\s*{code}(?:\s*[,;]\s*{code})*\s*[\])]", "", draft)
+def without_codes(draft: str, numbers: dict[str, int] | None = None) -> str:
+    """Working identifiers mean nothing to a reader: a source's becomes its citation, a claim's goes."""
+    code = r"[CS][-‐‑‒–]\d{2,3}"
+
+    def cite(match: re.Match) -> str:
+        found = [f"{kind}-{digits}" for kind, digits in re.findall(r"([CS]).(\d{2,3})", match[0])]
+        cited = "".join(f"[{(numbers or {})[name]}]" for name in found if name in (numbers or {}))
+        return f" {cited}" if cited else ""
+
+    group = rf"[ \t]*[\[(]\s*{code}(?:\s*[,;]\s*{code})*\s*[\])]"
+    draft = re.sub(group, cite, draft)
+    return re.sub(rf"[ \t]*\b{code}\b", cite, draft)
 
 
 def opening_problem(draft: str) -> str:
@@ -149,7 +158,7 @@ Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "statu
             note = f"\n\nYour previous draft was rejected. {problem}" if problem else ""
             usable = draft if problem and not citation_problem(draft, allowed, view) else ""
             try:
-                draft = await compose(state, lambda level: prompt(level) + note)
+                draft = await compose(state, lambda level: prompt(level) + note, numbers)
             except RuntimeError:
                 if not allowed:
                     raise
@@ -163,6 +172,15 @@ Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "statu
                 problem = opening_problem(draft)
             if not problem:
                 break
+    proof = None
+    if draft and not problem and allowed:
+        read, proof = await proofread(
+            state, draft, sources, ledger, Headings(opening, disagree, remaining)
+        )
+        if cited_numbers(read):
+            draft = read
+        else:
+            problem = "No cited sentence held up against its sources."
     fallback = bool(problem) or not draft
     if fallback:
         draft = evidence_only(state, view, indonesian)
@@ -183,10 +201,12 @@ Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "statu
                 "title": "Set out the evidence without a synthesis" if fallback else "Wrote report",
                 "detail": problem or "No claim could be matched to a source passage."
                 if fallback
-                else f"{words:,} words citing {len(cited)} sources.",
+                else f"{words:,} words citing {len(cited)} sources."
+                + (summary(proof) if proof else ""),
                 "word_count": words,
                 "citations_indexed": len(cited),
                 "evidence_only": fallback,
+                "proofread": proof,
             }
         ],
     }
@@ -219,7 +239,7 @@ def evidence_only(state: AgentState, ledger: list[dict], indonesian: bool) -> st
     return draft
 
 
-async def compose(state: AgentState, prompt) -> str:
+async def compose(state: AgentState, prompt, numbers: dict[str, int]) -> str:
     try:
         response = await ask(
             create_llm,
@@ -236,7 +256,10 @@ async def compose(state: AgentState, prompt) -> str:
         raise ResearchError("The writing model did not complete the report.") from None
     if truncated(response):
         raise ResearchError("The model stopped before finishing the report. Choose a lower depth.")
-    draft = without_codes(normalise_citations(message_text(response.content)))
+    draft = without_codes(normalise_citations(message_text(response.content)), numbers)
+    # One level of sections, separated by their headings alone.
+    draft = re.sub(r"(?m)^#{3,}(?=\s)", "##", draft)
+    draft = re.sub(r"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$\n?", "", draft)
     # The reference list is generated from records, so any model-written one is dropped.
     draft = re.split(
         r"(?im)^(?:#{1,6}|\*\*)\s*(?:\d+\.?\s*)?(?:references|daftar pustaka|referensi|bibliography)\b.*$",
