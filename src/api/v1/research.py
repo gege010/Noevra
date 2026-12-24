@@ -183,6 +183,9 @@ async def stream_job_telemetry(job_id: str, db: AsyncSession = Depends(get_db)):
                 }
                 return
 
+            # A step may have finished before this reader subscribed, so ask it to look once.
+            yield {"event": "status", "data": json.dumps({"type": "status"})}
+
             # Otherwise, stream live events from queue
             while True:
                 try:
@@ -240,6 +243,7 @@ async def get_job_status(job_id: str, db: AsyncSession = Depends(get_db)) -> Res
         depth=job.depth,
         trace_url=job.trace_url,
         error=job.error,
+        created_at=job.created_at,
         step_logs=job.step_logs_json or [],
     )
 

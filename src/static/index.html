@@ -12,20 +12,21 @@
     <title>Noevra</title>
     <link rel="icon" href="/static/mark.svg" type="image/svg+xml" />
     <link rel="preload" href="/static/fonts/Manrope.ttf" as="font" type="font/ttf" crossorigin />
-    <script src="/static/appearance.js?v=3.2.0"></script>
-    <link rel="stylesheet" href="/static/app.css?v=3.2.0" />
+    <script src="/static/appearance.js?v=3.3.0"></script>
+    <link rel="stylesheet" href="/static/app.css?v=3.3.0" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
     <script src="/static/vendor/markdown-it/markdown-it.min.js" defer></script>
     <script src="/static/vendor/katex/katex.min.js" defer></script>
     <script src="/static/vendor/katex/contrib/auto-render.min.js" defer></script>
-    <script src="/static/markdown.js?v=3.2.0" defer></script>
-    <script src="/static/evidence-map.js?v=3.2.0" defer></script>
-    <script src="/static/controls.js?v=3.2.0" defer></script>
-    <script src="/static/oauth.js?v=3.2.0" defer></script>
-    <script src="/static/app.js?v=3.2.0" defer></script>
-    <script src="/static/report.js?v=3.2.0" defer></script>
-    <script src="/static/workspace.js?v=3.2.0" defer></script>
-    <script src="/static/providers.js?v=3.2.0" defer></script>
+    <script src="/static/markdown.js?v=3.3.0" defer></script>
+    <script src="/static/evidence-map.js?v=3.3.0" defer></script>
+    <script src="/static/controls.js?v=3.3.0" defer></script>
+    <script src="/static/oauth.js?v=3.3.0" defer></script>
+    <script src="/static/app.js?v=3.3.0" defer></script>
+    <script src="/static/report.js?v=3.3.0" defer></script>
+    <script src="/static/workspace.js?v=3.3.0" defer></script>
+    <script src="/static/interactions.js?v=3.3.0" defer></script>
+    <script src="/static/providers.js?v=3.3.0" defer></script>
   </head>
   <body>
     <svg
@@ -109,6 +110,9 @@
         <a href="#/library" data-nav="library">Library<span id="libraryCount"></span></a>
       </nav>
       <div class="topbar-actions">
+        <button class="icon-button" id="paletteBtn" type="button" aria-label="Quick search" aria-keyshortcuts="Control+K Meta+K" title="Quick search (Ctrl K)">
+          <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+        </button>
         <button class="icon-button" id="themeToggle" type="button" aria-label="Switch theme"></button>
         <button class="icon-button" data-action="settings" type="button" aria-label="Settings">
           <svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg>
@@ -207,7 +211,7 @@
         <div class="run-main">
           <h1 id="activeQueryTitle"></h1>
           <div class="scale" id="researchStages" role="group" aria-label="Research stages"></div>
-          <p class="run-now" id="progressLabel" role="status"></p>
+          <div class="run-now"><p id="progressLabel" role="status"></p><time id="runElapsed" aria-label="Time elapsed"></time></div>
           <div id="runFailure" class="run-failure" hidden></div>
           <ol id="activityLog" class="run-log"></ol>
           <div class="run-actions">
@@ -223,7 +227,7 @@
           <h1 id="reportTitle"></h1>
           <div id="claimStrip" class="claim-strip" role="group" aria-label="Claims checked"></div>
           <p id="reportStats" class="lead"></p>
-          <p id="reportWarning" class="report-warning" hidden></p>
+          <div id="reportWarning" class="report-warning" hidden></div>
           <div class="report-bar">
             <div class="report-tabs" role="tablist" aria-label="Report views">
               <button role="tab" id="tabDocument" data-tab="Document" aria-controls="panelDocument" aria-selected="true">Report</button>
@@ -233,7 +237,7 @@
               <button role="tab" id="tabNotes" data-tab="Notes" aria-controls="panelNotes" aria-selected="false" tabindex="-1">Notes<span id="countNotes"></span></button>
             </div>
             <div class="report-exports">
-              <button class="tool-button" id="copyReportBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg>Copy</button>
+              <button class="tool-button" id="copyReportBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><span>Copy</span></button>
               <details class="export-menu">
                 <summary class="tool-button"><svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>Export</summary>
                 <div class="export-options">
@@ -246,7 +250,7 @@
             </div>
           </div>
         </header>
-        <div class="sheet-body">
+        <div class="sheet-body" id="reportBody">
         <section id="panelDocument" role="tabpanel" aria-labelledby="tabDocument" class="document-layout">
           <nav id="reportToc" class="report-toc" aria-label="Report contents"></nav>
           <div class="document-main">
@@ -683,6 +687,15 @@
         </button>
       </div>
     </dialog>
-    <div id="notification" class="notification" role="status" aria-live="polite" hidden></div>
+    <dialog id="palette" class="palette" aria-label="Quick search">
+      <div class="palette-field">
+        <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+        <input id="paletteInput" type="text" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" aria-label="Search reports and actions" placeholder="Find a report or an action" autocomplete="off" spellcheck="false" />
+        <button class="text-button" data-close="palette" type="button">Close</button>
+      </div>
+      <div id="paletteList" class="palette-list" role="listbox" aria-label="Results"></div>
+    </dialog>
+    <div id="peek" class="peek" aria-hidden="true"></div>
+    <div id="notification" class="notification" popover="manual" role="status" aria-live="polite" hidden></div>
   </body>
 </html>

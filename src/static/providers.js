@@ -69,6 +69,8 @@
     saved.custom = $("customModel").value.trim();
     if ($("modelSelect").value && (commitSelection === true || !saved.model))
       saved.model = $("modelSelect").value;
+    if (commitSelection === true && saved.model)
+      write("models", { ...read("models"), [state.provider]: saved.model });
     state.model =
       saved.custom ||
       (catalogs[state.provider]?.loading ? "" : saved.model) ||
@@ -119,7 +121,9 @@
       if (version !== versions[provider]) return;
       catalogs[provider] = { models: data.models, checkedAt: Date.now() };
       if (!data.models.some((m) => m.id === saved.model)) {
+        const chosen = read("models")[provider];
         (state.connections[provider] ||= {}).model =
+          data.models.find((m) => m.id === chosen)?.id ||
           data.models.find(
             (m) => m.id === state.providers[provider].default_model,
           )?.id ||
@@ -159,8 +163,8 @@
       ? "Optional"
       : info.configured_in_backend
         ? "Optional override"
-        : info.oauth?.supported
-          ? "Alternative to OAuth"
+        : info.oauth?.supported && (provider !== "gemini" || capabilities.gemini?.configured)
+          ? "Instead of signing in"
           : "Required";
     $("useProviderBtn").disabled = !catalogs[provider]?.models?.length;
     $("apiKeyInput").value = saved.auth === "oauth" ? "" : saved.key || "";
@@ -175,7 +179,9 @@
         : "http://localhost:1234/v1");
     $("endpointField").hidden = !["ollama", "custom"].includes(provider);
     $("connectionStatus").textContent = status(provider);
-    $("oauthConnection").hidden = !info.oauth?.supported;
+    // Sign-in that this server cannot offer would only be a dead button.
+    const signIn = info.oauth?.supported && (provider !== "gemini" || capabilities.gemini?.configured);
+    $("oauthConnection").hidden = !signIn;
     $("oauthStatus").textContent = info.oauth?.note || "";
     if (provider === "anthropic")
       $("connectionStatus").textContent += ". " + info.oauth.note;

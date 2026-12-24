@@ -27,14 +27,28 @@ AIM = re.compile(
 )
 STANCES = {"states": "supports", "contradicts": "weakens", "unrelated": "neutral"}
 
-AUDIT_SYSTEM = """You compare claims with quoted passages. You see only the quote, so judge only what it says.
+AUDIT_SYSTEM = """You compare claims with quoted passages. Judge only what the passage says. Where "sentence" is given, it is the whole sentence the passage was cut from; use it to see what the passage refers to.
 
-For every pair choose one verdict:
-- "states": a careful reader who had only this passage would agree the claim, or a clear part of it, is what it reports. Direction and population must match.
+For every pair, first name the two things the claim compares and the two things the passage compares, or "" where none is named. If both name a comparison and they are not the same two things, the verdict is "unrelated", even when the figures match. A passage that names no comparison is judged on the rest of what it says. Then choose one verdict:
+- "states": a careful reader who had only this passage would agree the claim, or a clear part of it, is what it reports. Direction, population and size must match. A result between two versions of a treatment says nothing about that treatment against something else.
 - "contradicts": the passage reports the opposite, or finds no effect where the claim says there is one.
-- "unrelated": anything else. A study aim, a topic in common, a different population or outcome, or a passage about something the claim does not say.
+- "unrelated": anything else. A study aim, a topic in common, a different population, outcome or comparison, or a passage about something the claim does not say.
 
 A claim that something has NO effect is contradicted by a passage reporting an effect."""
+
+
+def whole_sentence(passage: str, source: dict | None) -> str:
+    """The sentence a passage was cut from, when the cut left something out."""
+    for text in [(source or {}).get("passage") or "", *((source or {}).get("excerpts") or [])]:
+        at = text.find(passage)
+        if at < 0:
+            continue
+        before = re.split(r"(?<=[.!?])\s+(?=[A-Z]|$)", text[:at])[-1][-300:]
+        after = re.split(r"(?<=[.!?])\s", text[at + len(passage) :] + " ", maxsplit=1)[0][:300]
+        cut = passage[-1:] not in ".!?"
+        full = " ".join(f"{before}{passage}{after if cut else ''}".split())
+        return full if len(full) > len(passage) + 2 else ""
+    return ""
 
 
 class Verdict(BaseModel):
@@ -64,10 +78,17 @@ async def second_reading(
         if not entry.get("audited")
     ]
     verdicts: dict[int, str] = {}
+    by_id = {source.get("source_id"): source for source in sources}
+
+    def pair(number: int, claim: dict, entry: dict) -> dict:
+        row = {"pair": number, "claim": claim["claim"], "passage": entry["passage"][:600]}
+        sentence = whole_sentence(entry["passage"], by_id.get(entry.get("source_id")))
+        return row | ({"sentence": sentence} if sentence else {})
+
     try:
         for start in range(0, len(fresh), PAIRS):
             pairs = [
-                {"pair": start + i, "claim": claim["claim"], "passage": entry["passage"][:600]}
+                pair(start + i, claim, entry)
                 for i, (claim, entry) in enumerate(fresh[start : start + PAIRS], 1)
             ]
             result = await ask_json(
@@ -78,9 +99,9 @@ async def second_reading(
 {json.dumps(pairs, ensure_ascii=False)}
 
 Return only this JSON, with one entry per pair:
-{{"verdicts": [{{"pair": {pairs[0]["pair"]}, "verdict": "states | contradicts | unrelated"}}]}}""",
+{{"verdicts": [{{"pair": {pairs[0]["pair"]}, "claim_compares": "A with B", "passage_compares": "A with B", "verdict": "states | contradicts | unrelated"}}]}}""",
                 Audit,
-                max_tokens=2500,
+                max_tokens=3500,
             )
             verdicts |= {row.pair: row.verdict for row in result.verdicts}
     except Exception as exc:

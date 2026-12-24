@@ -39,6 +39,8 @@ The workspace starts without credentials. Running research requires a model conn
 | --- | --- |
 | Connect a hosted model | Choose Groq, OpenAI, Anthropic, Gemini, DeepSeek, or OpenRouter in **Settings > Connections**. The model picker uses the provider's catalog. |
 | Configure server-side credentials | Copy [.env.example](.env.example) to `.env`, fill the settings you need, and restart. Credentials entered through the browser last only for the current tab session. |
+| Get fuller searches | OpenAlex often refuses searches without a key. Request a free one at [openalex.org](https://openalex.org), set `OPENALEX_API_KEY` in `.env`, and restart. |
+| Find a report or an action | Press Ctrl K, or Cmd K on a Mac. |
 | Choose where research is saved | Set `NOEVRA_DATA_DIR` and leave `DATABASE_URL` empty to use SQLite there. The local launcher defaults to `data/`. |
 | Back up the library | Stop the server and copy the complete data directory. Each running workspace needs its own database. |
 | Check a startup problem | Run `python run.py --check`. If the port is busy, try `python run.py --port 8001`. |

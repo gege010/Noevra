@@ -16,11 +16,13 @@ planner -> researcher -> verifier -> second reading -+-> writer -> reviewer -> f
 | Stage | Module | What it does |
 | --- | --- | --- |
 | Plan | `planner.py` | Splits the question into sub-questions and searches across three lanes. Uses the person's edited plan when there is one. |
-| Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, merges duplicates and opens public full text. |
+| Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, merges duplicates and opens public full text, from the page itself or from PubMed Central. |
 | Check | `verifier.py`, `evidence.py` | Proposes claims with quotes. Code then finds each quote in the source, drops the ones it cannot find and decides the status. |
-| Second reading | `audit.py` | A separate call sees only a claim and a passage, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that. |
+| Second reading | `audit.py` | A separate call sees only a claim, a passage and the sentence it was cut from. It names what each compares, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that. |
 | Write | `writer.py`, `references.py` | Writes from the ledger. Markers and the reference list are built from source records. |
 | Review | `reviewer.py` | Accepts, asks for a redraft, or sends named gaps back to search. |
+
+`tools.py` sends every index request through `_get`, which keeps that index's pace, retries a brief refusal and rests an index that asks for a long pause. An index that does not answer raises `SearchUnavailable`, which is never treated as "nothing found": the researcher asks others and records it as `unanswered` in the step log.
 
 Depth sets the limits:
 
@@ -48,7 +50,7 @@ Depth sets the limits:
 | `src/services/report_service.py`, `bibliography.py` | Typeset the PDF and write BibTeX from source records. |
 | `src/repositories/` | Persist jobs, settings without credentials, reports, source records and evidence. |
 | `src/db/` | Async storage, compatibility upgrades and local database process ownership. |
-| `src/static/` | The interface. `app.js` owns routes, the question and the running view; `report.js` the report and its tabs; `evidence-map.js` the map; `markdown.js` safe rendering; `providers.js` and `oauth.js` connections; `workspace.js` preferences; `controls.js` the select control. |
+| `src/static/` | The interface. `app.js` owns routes, the question and the running view; `report.js` the report and its tabs; `evidence-map.js` the map; `markdown.js` safe rendering; `providers.js` and `oauth.js` connections; `workspace.js` preferences; `controls.js` the select control; `interactions.js` sliding selections, the passage preview, quick search and dialog dismissal. |
 
 ## Lifecycle and invariants
 

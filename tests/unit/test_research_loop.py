@@ -8,7 +8,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.agents.audit import second_reading
+from src.agents.audit import second_reading, whole_sentence
 from src.agents.calls import ResearchError, ask, retry_delay
 from src.agents.evidence import coverage, locate
 from src.agents.reading import excerpt, page_text, terms
@@ -16,7 +16,7 @@ from src.agents.references import cited_numbers, format_reference, normalise_cit
 from src.agents.state import default_state
 from src.agents.supervisor import build_supervisor_graph
 from src.agents.tools import _abstract_from_index, _arxiv_query, _parse_pubmed
-from src.agents.writer import opening_problem
+from src.agents.writer import ledger_view, opening_problem
 from src.services.bibliography import to_bibtex
 from src.services.report_service import ReportService
 
@@ -328,3 +328,75 @@ async def test_second_reading_overrules_the_stance_the_verifier_proposed():
 def test_opening_answer_must_be_checkable_by_itself():
     assert opening_problem("# T\n\n## Answer\nYes.\n\n## Why\nBecause [1].")
     assert not opening_problem("# T\n\n## Answer\nYes [1].")
+
+
+@pytest.mark.asyncio
+async def test_an_index_that_does_not_answer_is_named_and_replaced():
+    from src.agents.researcher import researcher_node
+    from src.agents.tools import SearchUnavailable
+
+    async def refuse(query, max_results):
+        raise SearchUnavailable("busy")
+
+    async def answer(query, max_results):
+        return [paper(query, f"Findings on {query}.")]
+
+    async def nothing(query, max_results):
+        return []
+
+    state = default_state("Do parks improve sleep?", "job", depth="quick", plan=PLAN)
+    with (
+        patch("src.agents.researcher.openalex_search", new=refuse),
+        patch("src.agents.researcher.crossref_search", new=answer),
+        patch("src.agents.researcher.pubmed_search", new=nothing),
+    ):
+        result = await researcher_node(state)
+    log = result["step_logs"][-1]
+    assert {s["lane"] for s in result["sources"]} == {"primary", "independent", "counter"}
+    assert log["unanswered"] == {"OpenAlex": 3}
+    assert "OpenAlex did not answer every search; Crossref filled in." in log["detail"]
+
+
+def test_working_codes_never_reach_the_reader():
+    from src.agents.writer import without_codes
+
+    assert (
+        without_codes("Unclear. [C-03] Seen twice (C-01, S-02) [4].") == "Unclear. Seen twice [4]."
+    )
+
+
+def test_papers_that_only_share_method_words_are_not_on_the_subject():
+    from src.agents.researcher import on_subject, subject_of
+
+    plan = [
+        dict(search_query="four day work week productivity"),
+        dict(search_query="four day work week systematic review"),
+        dict(search_query="four day work week criticism"),
+    ]
+    subject = subject_of(plan)
+    assert subject == {"four", "day", "work", "week"}
+    assert on_subject(dict(title="The 4-Day Work Week and Productivity"), subject)
+    assert not on_subject(dict(title="Probiotics for colic: a systematic review"), subject)
+    assert on_subject(dict(title="Anything"), subject_of(plan[:1]))
+
+
+def test_figures_of_an_unconfirmed_claim_never_reach_the_writer():
+    entry = dict(source_id="S-01", passage="A was 1.69 kg below B.", stance="neutral")
+    ledger = [
+        dict(claim="A loses 1.69 kg more than C.", status="unverified", evidence=[entry]),
+        dict(claim="A is easier to keep to.", status="unverified", evidence=[]),
+        dict(claim="A loses 1.3 kg more.", status="supported", evidence=[]),
+    ]
+    view = ledger_view(ledger, {"S-01": 1}, 400)
+    assert [row["claim"] for row in view] == [None, ledger[1]["claim"], ledger[2]["claim"]]
+    assert "1.69" not in json.dumps(view)
+
+
+def test_a_cut_passage_is_judged_with_the_sentence_it_came_from():
+    text = "Diets were compared. Against daily restriction, fasting cut weight (1.3 kg). More work is due."
+    source = {"passage": text}
+    assert whole_sentence("fasting cut weight", source) == (
+        "Against daily restriction, fasting cut weight (1.3 kg)."
+    )
+    assert whole_sentence("More work is due.", source) == ""
+    assert whole_sentence("not there", source) == whole_sentence("x", None) == ""

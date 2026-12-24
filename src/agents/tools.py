@@ -4,14 +4,71 @@ from __future__ import annotations
 import asyncio
 import html
 import re
+import time
+from urllib.parse import urlsplit
+from weakref import WeakKeyDictionary
+
 import httpx
 import structlog
-from src.agents.reading import STOPWORDS
+from src.agents.reading import STOPWORDS, article_text
 from src.config import get_settings
-from src.exceptions.handlers import TavilyRateLimitError, ArxivAPIError
+from src.exceptions.handlers import TavilyRateLimitError
 
 logger = structlog.get_logger()
 settings = get_settings()
+
+USER_AGENT = {"User-Agent": "Noevra/3.0 (https://github.com/gege010/Noevra)"}
+# Seconds between requests that each public index asks anonymous readers to keep.
+PACE = {"api.crossref.org": 1.1, "export.arxiv.org": 3.0, "eutils.ncbi.nlm.nih.gov": 0.4}
+PATIENCE = 6.0
+_turns: WeakKeyDictionary = WeakKeyDictionary()
+_next_turn: dict[str, float] = {}
+_resting: dict[str, float] = {}
+
+
+class SearchUnavailable(Exception):
+    """An index did not answer. This is not the same as finding nothing."""
+
+    def __init__(self, reason: str):
+        super().__init__(reason)
+        self.reason = reason
+
+
+async def _get(client: httpx.AsyncClient, url: str, **options) -> httpx.Response:
+    """One polite request: in turn, retried once when brief, and never into a closed door."""
+    host = urlsplit(url).hostname or ""
+    turns = _turns.setdefault(asyncio.get_running_loop(), {})
+    for attempt in range(3):
+        if _resting.get(host, 0) > time.monotonic():
+            raise SearchUnavailable("busy")
+        async with turns.setdefault(host, asyncio.Semaphore(1 if host in PACE else 3)):
+            wait = _next_turn.get(host, 0) - time.monotonic()
+            if wait > 0:
+                await asyncio.sleep(wait)
+            _next_turn[host] = time.monotonic() + PACE.get(host, 0)
+            try:
+                response = await client.get(url, **options)
+            except httpx.HTTPError as exc:
+                logger.warning("index_unreachable", host=host, error_type=type(exc).__name__)
+                if attempt:
+                    raise SearchUnavailable("unreachable") from None
+                pause = 1.0
+            else:
+                if response.status_code == 200:
+                    return response
+                logger.warning("index_refused", host=host, status=response.status_code)
+                if response.status_code != 429 and response.status_code < 500:
+                    raise SearchUnavailable("refused")
+                try:
+                    pause = float(response.headers.get("Retry-After") or 1.5 * (attempt + 1))
+                except ValueError:
+                    pause = 1.5 * (attempt + 1)
+                if pause > PATIENCE:
+                    _resting[host] = time.monotonic() + min(pause, 300)
+                    raise SearchUnavailable("busy")
+        if attempt < 2:
+            await asyncio.sleep(pause)
+    raise SearchUnavailable("busy")
 
 
 async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
@@ -21,10 +78,9 @@ async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
     No API key required.
     """
     try:
-        async with httpx.AsyncClient(
-            headers={"User-Agent": "Noevra/3.0 (https://github.com/gege010/Noevra)"}
-        ) as client:
-            resp = await client.get(
+        async with httpx.AsyncClient(headers=USER_AGENT) as client:
+            resp = await _get(
+                client,
                 "https://api.crossref.org/works",
                 params={
                     "query": query,
@@ -35,10 +91,6 @@ async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
                 },
                 timeout=20.0,
             )
-            if resp.status_code != 200:
-                logger.warning("crossref_api_error", status=resp.status_code)
-                return []
-
             data = resp.json()
             items = data.get("message", {}).get("items", [])
             results = []
@@ -90,6 +142,8 @@ async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
                 )
             logger.info("crossref_search_done", results_count=len(results))
             return results
+    except SearchUnavailable:
+        raise
     except Exception as exc:
         logger.warning("crossref_search_failed", error=str(exc))
         return []
@@ -174,10 +228,7 @@ async def openalex_search(query: str, max_results: int = 8) -> list[dict]:
         params["api_key"] = settings.openalex_api_key
     try:
         async with httpx.AsyncClient() as client:
-            resp = await client.get("https://api.openalex.org/works", params=params, timeout=20.0)
-        if resp.status_code != 200:
-            logger.warning("openalex_api_error", status=resp.status_code)
-            return []
+            resp = await _get(client, "https://api.openalex.org/works", params=params, timeout=20.0)
         results = []
         for item in resp.json().get("results", []):
             place = item.get("primary_location") or {}
@@ -207,6 +258,8 @@ async def openalex_search(query: str, max_results: int = 8) -> list[dict]:
             )
         logger.info("openalex_search_done", results_count=len(results))
         return results
+    except SearchUnavailable:
+        raise
     except Exception as exc:
         logger.warning("openalex_search_failed", error_type=type(exc).__name__)
         return []
@@ -221,7 +274,8 @@ async def pubmed_search(query: str, max_results: int = 6) -> list[dict]:
         async with httpx.AsyncClient() as client:
             # 1. Search for PMIDs
             esearch_url = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/esearch.fcgi"
-            resp = await client.get(
+            resp = await _get(
+                client,
                 esearch_url,
                 params={
                     "db": "pubmed",
@@ -232,27 +286,73 @@ async def pubmed_search(query: str, max_results: int = 6) -> list[dict]:
                 },
                 timeout=15.0,
             )
-            if resp.status_code != 200:
-                return []
             data = resp.json()
             id_list = data.get("esearchresult", {}).get("idlist", [])
             if not id_list:
                 return []
 
             # 2. Fetch the records themselves: summaries omit the abstract.
-            record_resp = await client.get(
+            record_resp = await _get(
+                client,
                 "https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi",
                 params={"db": "pubmed", "id": ",".join(id_list), "retmode": "xml"},
                 timeout=15.0,
             )
-            if record_resp.status_code != 200:
-                return []
             results = _parse_pubmed(record_resp.text)
             logger.info("pubmed_search_done", results_count=len(results))
             return results
+    except SearchUnavailable:
+        raise
     except Exception as exc:
         logger.warning("pubmed_search_failed", error=str(exc))
         return []
+
+
+async def open_full_texts(dois: list[str]) -> dict[str, str]:
+    """Full text of the papers PubMed Central holds in open access, by lower-case DOI."""
+    wanted = [doi for doi in dict.fromkeys(dois) if doi and not re.search(r'["\s]', doi)][:20]
+    if not wanted:
+        return {}
+    base = "https://eutils.ncbi.nlm.nih.gov/entrez/eutils"
+    try:
+        async with httpx.AsyncClient() as client:
+            found = await _get(
+                client,
+                f"{base}/esearch.fcgi",
+                params={
+                    "db": "pmc",
+                    "term": " OR ".join(f'"{doi}"[DOI]' for doi in wanted),
+                    "retmode": "json",
+                    "retmax": 10,
+                },
+                timeout=12.0,
+            )
+            ids = found.json().get("esearchresult", {}).get("idlist", [])
+            if not ids:
+                return {}
+            record = await _get(
+                client,
+                f"{base}/efetch.fcgi",
+                params={"db": "pmc", "id": ",".join(ids), "retmode": "xml"},
+                timeout=20.0,
+            )
+        return await asyncio.to_thread(_parse_pmc, record.text, {doi.casefold() for doi in wanted})
+    except Exception as exc:
+        # Abstracts are already in hand, so this only costs depth.
+        logger.warning("open_full_text_failed", error_type=type(exc).__name__)
+        return {}
+
+
+def _parse_pmc(xml_text: str, wanted: set[str]) -> dict[str, str]:
+    texts = {}
+    for article in re.findall(r"<article\b.*?</article>", xml_text, re.DOTALL):
+        # The article's own identifier comes first, before those of the works it cites.
+        doi = re.search(r'<article-id pub-id-type="doi">\s*(.*?)\s*</article-id>', article)
+        name = html.unescape(doi.group(1)).casefold() if doi else ""
+        text = article_text(article) if name in wanted else ""
+        if text:
+            texts[name] = text
+    return texts
 
 
 def _parse_arxiv_atom(xml_text: str) -> list[dict]:
@@ -292,10 +392,10 @@ async def arxiv_search(query: str, max_results: int = 8) -> list[dict]:
     """
     Search ArXiv for preprints across Computer Science, AI, Physics, Math, Quantitative Biology.
     """
-    await asyncio.sleep(1.0)
     try:
         async with httpx.AsyncClient() as client:
-            resp = await client.get(
+            resp = await _get(
+                client,
                 "https://export.arxiv.org/api/query",
                 params={
                     "search_query": _arxiv_query(query),
@@ -305,12 +405,10 @@ async def arxiv_search(query: str, max_results: int = 8) -> list[dict]:
                 },
                 timeout=25.0,
             )
-            if resp.status_code != 200:
-                raise ArxivAPIError(f"ArXiv API error: {resp.status_code}")
             results = _parse_arxiv_atom(resp.text)
             logger.info("arxiv_search_done", results_count=len(results))
             return results
-    except ArxivAPIError:
+    except SearchUnavailable:
         raise
     except Exception as exc:
         logger.warning("arxiv_search_failed", error=str(exc))
@@ -381,7 +479,7 @@ async def open_web_search(query: str, max_results: int = 6) -> list[dict]:
                     "utf8": 1,
                     "srlimit": min(max_results, 5),
                 },
-                headers={"User-Agent": "Noevra/3.0 (https://github.com/gege010/Noevra)"},
+                headers=USER_AGENT,
                 timeout=12.0,
             )
             if resp.status_code == 200:

@@ -24,6 +24,7 @@ REVIEWER_SYSTEM = """You review a research report before its reader relies on it
 
 Check, in this order:
 1. Support: does each cited source's passage say what the sentence says? Look for overstated size or certainty, and for a place or population that is not that source's.
+   Judge by the passage, never by the title or year alone: a title rarely says everything a source reports.
 2. Answer: does the opening answer the question that was asked, and does its confidence match the ledger?
 3. Disagreement: are contested claims shown with both sides?
 4. Gaps: does it admit what the evidence does not settle?
@@ -88,7 +89,7 @@ async def reviewer_node(state: AgentState) -> dict:
             if i in cited
         )
         return f"""Question: {state["query"]}
-Sub-questions and coverage: {json.dumps(state.get("coverage", []), ensure_ascii=False)}
+Sub-questions and coverage: {json.dumps([{"question": row.get("question"), "status": row.get("status")} for row in state.get("coverage", [])], ensure_ascii=False)}
 
 Claim ledger with the passages behind each source number:
 {json.dumps(ledger, ensure_ascii=False)}

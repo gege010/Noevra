@@ -31,7 +31,7 @@ TEXT_LIMITS = (900, 550, 320)
 VERIFIER_SYSTEM = """You check what sources actually say. You build a ledger of claims, each tied to exact passages.
 
 Rules:
-1. A claim is one narrow, testable statement that helps answer a sub-question. Keep the population, setting and size of the effect. Never write a claim about what a paper "discusses". Never claim that evidence does not exist because these sources lack it; leave that sub-question open.
+1. A claim is one narrow, testable statement that helps answer a sub-question. Keep the population, setting and size of the effect. In a comparison, name exactly the two things the passage compares, in the same direction. Never write a claim about what a paper "discusses". Never claim that evidence does not exist because these sources lack it; leave that sub-question open.
 2. Copy each passage word for word from the source text, one sentence or less. A passage that is reworded or shortened with "..." is discarded.
 3. Stance is about the claim: "supports" if the passage backs it, "weakens" if it contradicts it or limits when it holds, otherwise "neutral".
 4. When sources disagree, write one claim and attach passages from both sides with their stances. Never average a disagreement away.

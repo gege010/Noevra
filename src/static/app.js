@@ -69,13 +69,26 @@ function questionOf(job) {
   // Older investigations stored the plan inside the question.
   return String(job?.query || "").split("\n\nResearch plan: ")[0];
 }
-function notify(message, error = false) {
+function notify(message, error = false, link = null) {
   clearTimeout(state.notificationTimer);
   const box = $("notification");
   box.textContent = message;
+  if (link) {
+    const open = document.createElement("a");
+    open.href = link.href;
+    open.textContent = link.label;
+    open.addEventListener("click", () => (box.hidden = true));
+    box.append(open);
+  }
+  // A dialog covers the page, so the message has to join it on the top layer.
+  if (box.showPopover) {
+    if (box.matches(":popover-open")) box.hidePopover();
+    box.hidden = false;
+    box.showPopover();
+  }
   box.classList.toggle("error", error);
   box.hidden = false;
-  state.notificationTimer = setTimeout(() => (box.hidden = true), error ? 9000 : 4000);
+  state.notificationTimer = setTimeout(() => (box.hidden = true), error || link ? 9000 : 4000);
 }
 function apiMessage(data) {
   if (Array.isArray(data.detail)) return data.detail.map((e) => e.msg).join(" ");
@@ -109,6 +122,7 @@ const post = (url, body) =>
     body: JSON.stringify(body),
   });
 function openDialog(id) {
+  window.NoevraInteractions?.hidePeek();
   if (!$(id).open) $(id).showModal();
 }
 
@@ -141,7 +155,7 @@ function route() {
     showView("library", "Library");
     renderLibrary();
     loadJobs();
-  } else if (location.hash === "#/plan" && state.plan) {
+  } else if (location.hash === "#/plan" && (state.plan ||= savedPlan())) {
     renderPlan();
     showView("plan", "Check the plan");
   } else {
@@ -260,6 +274,7 @@ async function start(body) {
   const job = await post("/api/v1/research", body);
   setQuestion("");
   state.plan = null;
+  keepPlan();
   loadJobs();
   go(`#/r/${job.job_id}`);
 }
@@ -343,18 +358,53 @@ async function renderHomeMap() {
   if (report) {
     window.NoevraMap.mount(map, report.sources, report.evidence_matrix, {
       onSelect: () => go(`#/r/${report.job_id}`),
+      onSource: () => go(`#/r/${report.job_id}`),
     });
     note.innerHTML = `<h2>Your latest report</h2><p>${esc(questionOf(report))}</p><a href="#/r/${esc(report.job_id)}">Open report</a>`;
   } else {
     window.NoevraMap.mount(map, EXAMPLE.sources, EXAMPLE.claims, {
-      caption: "Example map. Point at a claim.",
+      caption: "Example map. Choose a claim.",
     });
     note.innerHTML =
       "<h2>How to read a report's map</h2><p>Sources stand on the sides. Claims sit between the sources that bear on them. The closer to the middle, the more directions a claim holds from.</p>";
   }
 }
 
-/* Reviewing a plan before any source is searched */
+/* Reviewing a plan before any source is searched. It outlives a reload, but its key never does. */
+function savedPlan() {
+  try {
+    return JSON.parse(sessionStorage.getItem("noevra.plan"));
+  } catch {
+    return null;
+  }
+}
+function keepPlan() {
+  try {
+    if (!state.plan) return sessionStorage.removeItem("noevra.plan");
+    const { api_key, ...body } = state.plan.body;
+    sessionStorage.setItem("noevra.plan", JSON.stringify({ ...state.plan, body }));
+  } catch {}
+}
+function planFields() {
+  const questions = [...$("planQuestions").querySelectorAll("textarea")]
+    .map((field) => field.value.trim())
+    .filter(Boolean);
+  const vectors = [...$("planLanes").querySelectorAll(".plan-search")].map((row) => ({
+    lane: row.dataset.lane,
+    title: row.dataset.title || row.querySelector("input").value.trim(),
+    search_query: row.querySelector("input").value.trim(),
+    target_engine: row.querySelector("select").value,
+    rationale: row.dataset.rationale,
+  }));
+  return { questions, vectors };
+}
+function savePlanEdits() {
+  if (!state.plan) return;
+  const { questions, vectors } = planFields();
+  state.plan.contract.must_resolve = questions;
+  state.plan.vectors = vectors;
+  keepPlan();
+}
 async function draftPlan() {
   const body = investigation();
   if (!body) return;
@@ -363,6 +413,7 @@ async function draftPlan() {
       post("/api/v1/research/plan", body),
     );
     state.plan = { body, ...plan };
+    keepPlan();
     go("#/plan");
   } catch (error) {
     showFormError(error.message);
@@ -398,18 +449,9 @@ function renderPlan() {
 }
 async function startPlan(event) {
   event.preventDefault();
-  const questions = [...$("planQuestions").querySelectorAll("textarea")]
-    .map((field) => field.value.trim())
-    .filter(Boolean);
-  const vectors = [...$("planLanes").querySelectorAll(".plan-search")]
-    .map((row) => ({
-      lane: row.dataset.lane,
-      title: row.dataset.title || row.querySelector("input").value.trim(),
-      search_query: row.querySelector("input").value.trim(),
-      target_engine: row.querySelector("select").value,
-      rationale: row.dataset.rationale,
-    }))
-    .filter((row) => row.search_query.length >= 3);
+  const fields = planFields(),
+    questions = fields.questions,
+    vectors = fields.vectors.filter((row) => row.search_query.length >= 3);
   const problem = !questions.length
     ? "Keep at least one sub-question."
     : !vectors.length
@@ -425,6 +467,7 @@ async function startPlan(event) {
     await busy($("startPlanBtn"), "Starting", () =>
       start({
         ...body,
+        api_key: state.connections[body.provider]?.key || null,
         plan: { contract: { ...contract, question: body.query, must_resolve: questions }, vectors },
       }),
     );
@@ -439,6 +482,23 @@ function stopObservation() {
   state.stream?.close();
   state.stream = null;
   clearTimeout(state.pollTimer);
+  clearInterval(state.clock);
+}
+/* Time since the question was asked, from the server's own record. */
+function tick(job) {
+  const began = Date.parse(job.created_at ? `${job.created_at}Z` : "");
+  const seconds = Math.max(0, Math.floor((Date.now() - began) / 1000));
+  $("runElapsed").textContent = Number.isNaN(began) || job.status === "failed"
+    ? ""
+    : `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+function startClock(id) {
+  let seconds = 0;
+  state.clock = setInterval(() => {
+    tick(state.run);
+    // Events can be lost by a sleeping laptop or a proxy; the saved record cannot.
+    if (++seconds % 10 === 0 && !document.hidden) refreshRun(id);
+  }, 1000);
 }
 function followRun(id, job) {
   state.runDrawn = "";
@@ -447,7 +507,10 @@ function followRun(id, job) {
   $("runningView").dataset.job = id;
   renderRun(job);
   showView("running", questionOf(job));
+  stopObservation();
   if (job.status !== "failed") connectStream(id);
+  tick(job);
+  if (job.status !== "failed") startClock(id);
 }
 function renderRun(job) {
   state.run = job;
@@ -468,7 +531,11 @@ function renderRun(job) {
     : failed
     ? "Stopped before the report was finished."
     : `${job.current_step}${job.status === "researching" && rounds ? `, round ${rounds + 1}` : ""}`;
-  $("activityLog").innerHTML = logs.map(logEntry).join("");
+  $("runMap").classList.toggle("working", !failed && !waiting);
+  if (state.logDrawn !== `${job.job_id}/${logs.length}`) {
+    state.logDrawn = `${job.job_id}/${logs.length}`;
+    $("activityLog").innerHTML = logs.map(logEntry).join("");
+  }
   $("cancelResearchBtn").hidden = $("runNote").hidden = failed;
   $("runFailure").hidden = !failed;
   if (failed)
@@ -482,7 +549,7 @@ function renderRun(job) {
   window.NoevraMap.mount($("runMap"), sources, claims, {
     animate: !failed,
     caption: claims.length
-      ? "Point at a claim to see its sightlines."
+      ? "Choose a claim or a source to see what connects them."
       : sources.length
         ? `${plural(sources.length, "source")} found. Claims appear once their passages are checked.`
         : "Sources appear here as they are found.",
@@ -492,7 +559,10 @@ function logEntry(log) {
   const searches = log.vectors?.length
     ? `<ul>${log.vectors.map((v) => `<li>${laneMark(v.lane)}${esc(v.search_query)} <span>${esc(ENGINES[v.target_engine] || v.target_engine || "")}</span></li>`).join("")}</ul>`
     : "";
-  return `<li class="leg"><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}</li>`;
+  const found = log.node === "researcher" && log.sources?.length
+    ? `<details class="found"><summary>See what was found</summary><ul>${log.sources.map((s) => `<li>${laneMark(s.lane)}${esc(s.title || "Untitled source")}</li>`).join("")}</ul></details>`
+    : "";
+  return `<li class="leg"><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}${found}</li>`;
 }
 async function refreshRun(id) {
   if (state.jobId !== id) return;
@@ -514,7 +584,6 @@ async function refreshRun(id) {
   }
 }
 function connectStream(id) {
-  stopObservation();
   state.misses = 0;
   const stream = (state.stream = new EventSource(
     `/api/v1/research/${encodeURIComponent(id)}/stream`,
@@ -589,6 +658,7 @@ async function loadJobs() {
             ? `Report ready: ${questionOf(job)}`
             : `Stopped: ${questionOf(job)}. ${job.error || ""}`,
           job.status === "failed",
+          { label: "Open", href: `#/r/${job.job_id}` },
         );
   } catch (error) {
     state.libraryError = error.message;
@@ -640,6 +710,8 @@ function renderLibrary() {
       return `${heading}<article class="library-item ${kind}">${thumb(job.map, kind)}<a href="#/r/${esc(job.job_id)}">${esc(questionOf(job))}</a><p>${facts.map((fact) => `<span>${esc(fact)}</span>`).join("")}</p>${note}${isRunning(job) ? "" : `<button class="icon-button" type="button" data-delete="${esc(job.job_id)}" aria-label="Delete ${esc(questionOf(job))}">${icons("trash")}</button>`}</article>`;
     })
     .join("");
+  if (state.jobs.length === 100)
+    $("libraryList").insertAdjacentHTML("beforeend", '<p class="hint">These are your 100 most recent investigations.</p>');
 }
 async function deleteJob() {
   const id = state.deleting;
@@ -680,7 +752,10 @@ function bindEvents() {
       setQuestion(hit("query").dataset.query, $("deskPlan").value);
       $("queryInput").focus();
     }
-    if (hit("remove")) event.target.closest(hit("remove").dataset.remove).remove();
+    if (hit("remove")) {
+      event.target.closest(hit("remove").dataset.remove).remove();
+      savePlanEdits();
+    }
     if (hit("add-search")) {
       const lane = hit("add-search").dataset.addSearch;
       hit("add-search").insertAdjacentHTML("beforebegin", searchRow({}, lane));
@@ -706,6 +781,7 @@ function bindEvents() {
   $("depthField").addEventListener("change", () => setDepth(depth()));
   $("draftPlanBtn").addEventListener("click", draftPlan);
   $("planForm").addEventListener("submit", startPlan);
+  for (const type of ["input", "change"]) $("planForm").addEventListener(type, savePlanEdits);
   $("addQuestionBtn").addEventListener("click", () => {
     $("planQuestions").insertAdjacentHTML("beforeend", questionRow());
     $("planQuestions").lastElementChild.querySelector("textarea").focus();
@@ -741,6 +817,7 @@ async function init() {
   window.NoevraControls.init();
   bindEvents();
   bindReport();
+  window.NoevraInteractions.init();
   window.NoevraProviders.init();
   if (!(await window.NoevraProviders.unlock())) return;
   const draft = read("brief");

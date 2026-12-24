@@ -6,7 +6,7 @@ const source = fs.readFileSync('src/static/providers.js', 'utf8');
 const markup = fs.readFileSync('src/static/index.html', 'utf8');
 const ids = new Set([...markup.matchAll(/\bid="([^"]+)"/g)].map(match => match[1]));
 
-function workspace(requestCatalog) {
+function workspace(requestCatalog, kept = {}) {
   const elements = new Map();
   function $(id) {
     assert.ok(ids.has(id), `Provider UI references missing HTML element: ${id}`);
@@ -22,7 +22,7 @@ function workspace(requestCatalog) {
   }
   const state = {provider:'groq', model:'', connections:{groq:{key:'test-key'}}, providers:{groq:{name:'Groq', configured_in_backend:false},openai:{name:'OpenAI', configured_in_backend:false}}};
   const window = {NoevraControls:{sync(){}},NoevraWorkspace:{openSettings(){}}};
-  vm.runInNewContext(source, {window,state,$,esc:s=>String(s),shortModel:s=>s,notify(){},openDialog(){},location:{protocol:'http:',hostname:'127.0.0.1'},request:(url,options)=>url.includes('capabilities')?Promise.resolve({}):requestCatalog(url, options)});
+  vm.runInNewContext(source, {window,state,$,read:key=>kept[key]||{},write:(key,value)=>{kept[key]=value;},esc:s=>String(s),shortModel:s=>s,notify(){},openDialog(){},location:{protocol:'http:',hostname:'127.0.0.1'},request:(url,options)=>url.includes('capabilities')?Promise.resolve({}):requestCatalog(url, options)});
   window.NoevraProviders.init();
   return {api:window.NoevraProviders,state,$};
 }
@@ -38,6 +38,20 @@ test('connecting discovers live models; filtering does not change the chosen mod
   assert.equal(w.state.model,'model-a');
   w.api.selectModel(true);
   assert.equal(w.state.model,'model-b');
+});
+
+test('a chosen model is remembered for the next visit, but not when it is gone', async () => {
+  const models = [{id:'model-a',name:'First'},{id:'model-b',name:'Second'}], kept = {};
+  const first = workspace(async () => ({models}), kept);
+  first.api.selectProvider('groq'); await settle();
+  first.$('modelSelect').value='model-b'; first.api.selectModel(true);
+  const second = workspace(async () => ({models}), kept);
+  second.api.selectProvider('groq'); await settle();
+  assert.equal(second.state.model,'model-b');
+  const third = workspace(async () => ({models:[models[0]]}), kept);
+  third.api.selectProvider('groq'); await settle();
+  assert.equal(third.state.model,'model-a');
+  assert.ok(!JSON.stringify(kept).includes('test-key'));
 });
 
 test('failed refresh removes a previously discovered selection', async () => {
