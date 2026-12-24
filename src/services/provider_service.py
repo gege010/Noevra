@@ -11,10 +11,20 @@ import httpx
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
 from typing import Literal
+from src.agents import subscription
 from src.config import get_settings
 
 Provider = Literal[
-    "groq", "openai", "anthropic", "gemini", "deepseek", "openrouter", "ollama", "custom"
+    "claude_code",
+    "codex",
+    "groq",
+    "openai",
+    "anthropic",
+    "gemini",
+    "deepseek",
+    "openrouter",
+    "ollama",
+    "custom",
 ]
 
 
@@ -25,6 +35,7 @@ class ProviderConnection(BaseModel):
 
 
 NAMES = {
+    **{key: account.name for key, account in subscription.ACCOUNTS.items()},
     "groq": "Groq",
     "openai": "OpenAI",
     "anthropic": "Anthropic",
@@ -89,10 +100,55 @@ def validate_endpoint(value: str) -> str:
     return value.rstrip("/")
 
 
+def account_metadata(key: str) -> dict:
+    """A plan the owner already has, reached through the vendor's program on this computer."""
+    account = subscription.ACCOUNTS[key]
+    return {
+        "name": account.name,
+        "models": [],
+        "default_model": "",
+        "requires_key": False,
+        "configured_in_backend": subscription.available(key),
+        "auth_methods": ["account"],
+        "account": {
+            "plan": account.plan,
+            "allowed": subscription.allowed(),
+            "sign_in": account.sign_in,
+            "install": account.install,
+            "docs": account.docs,
+        },
+    }
+
+
+async def discover_account(provider: str) -> dict:
+    if not subscription.allowed():
+        raise HTTPException(422, "Plans can only be used when Noevra runs on your own computer.")
+    state = await subscription.sign_in_state(provider)
+    if state["state"] != "ready":
+        raise HTTPException(409, state["message"])
+    try:
+        models = await subscription.list_models(provider)
+    except (OSError, ValueError, KeyError, TypeError, TimeoutError):
+        raise HTTPException(
+            502, f"{NAMES[provider]} could not list its models. Update it and check again."
+        ) from None
+    return {
+        "provider": provider,
+        "models": models,
+        "plan": state["plan"],
+        "source": "program",
+        "checked_at": datetime.now(timezone.utc).isoformat(),
+        "note": "Listed for the program on this computer. Your plan decides which models answer.",
+    }
+
+
 def provider_metadata() -> dict:
     settings = get_settings()
     result = {}
     for key, name in NAMES.items():
+        if key in subscription.ACCOUNTS:
+            result[key] = account_metadata(key)
+            continue
         oauth = key in ("openai", "openrouter", "gemini")
         configured = key != "gemini" or bool(
             settings.google_oauth_client_id
@@ -102,7 +158,7 @@ def provider_metadata() -> dict:
         note = {
             "openai": "ChatGPT plan access via official dynamic registration on a local 127.0.0.1 callback.",
             "gemini": "Google OAuth requires a registered web client and a billing/quota project on this server.",
-            "anthropic": "Claude.ai subscription OAuth is not permitted in third-party apps. Use a Claude API key or a supported cloud provider.",
+            "anthropic": "This connection uses a Claude API key. To use a Claude plan instead, choose Claude Code.",
             "openrouter": "Connect your OpenRouter account with PKCE; usage is billed to your credits.",
         }.get(key, "Use an API key or a local endpoint.")
         result[key] = {
@@ -172,6 +228,8 @@ def normalize_models(provider: str, payload: dict, auth_type: str) -> list[dict]
 
 
 async def discover_models(provider: str, connection: ProviderConnection) -> dict:
+    if provider in subscription.ACCOUNTS:
+        return await discover_account(provider)
     if connection.auth_type == "oauth" and not connection.api_key:
         raise HTTPException(
             401, "Reconnect this account. An OAuth token is required for this connection."

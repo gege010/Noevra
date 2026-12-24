@@ -21,7 +21,7 @@ class ResearchRequest(BaseModel):
     )
     provider: str = Field(
         default_factory=lambda: get_settings().default_provider,
-        description="LLM provider (groq, openai, anthropic, gemini, deepseek, openrouter, ollama, custom)",
+        description="LLM provider (claude_code, codex, groq, openai, anthropic, gemini, deepseek, openrouter, ollama, custom)",
     )
     model: str = Field(
         default_factory=lambda: get_settings().llm_model,
@@ -80,16 +80,9 @@ class ResearchRequest(BaseModel):
             )
         if not self.include_academic and not self.include_web:
             raise ValueError("Enable at least one source collection")
-        if self.provider not in {
-            "groq",
-            "openai",
-            "anthropic",
-            "gemini",
-            "deepseek",
-            "openrouter",
-            "ollama",
-            "custom",
-        }:
+        from src.services.provider_service import NAMES
+
+        if self.provider not in NAMES:
             raise ValueError("Unsupported LLM provider")
         if self.auth_type == "oauth" and self.provider not in {"openai", "gemini", "openrouter"}:
             raise ValueError(

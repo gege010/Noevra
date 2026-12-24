@@ -43,11 +43,9 @@ def main() -> int:
                 print(f"{package}: {version(package)}")
             from src.services.provider_service import provider_metadata
 
-            configured = [
-                info["name"]
-                for info in provider_metadata().values()
-                if info["configured_in_backend"]
-            ]
+            found = [i for i in provider_metadata().values() if i["configured_in_backend"]]
+            configured = [info["name"] for info in found if "account" not in info]
+            programs = [info["name"] for info in found if "account" in info]
             print(f"Python: {sys.version.split()[0]}")
             print(f"Data directory: {settings.data_dir}")
             print("Storage: writable")
@@ -55,6 +53,7 @@ def main() -> int:
                 "Server credentials: "
                 + (", ".join(configured) or "none; connect a provider in Settings")
             )
+            print("Plan programs: " + (", ".join(programs) or "none found"))
             print("Configuration check passed. No external services were contacted.")
             return 0
         with socket.socket() as listener:

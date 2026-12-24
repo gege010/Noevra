@@ -44,7 +44,7 @@ def test_fresh_workspace_starts_and_serves_without_provider_keys():
         assert client.get("/api/v1/live").json() == {"status": "ok"}
         assert client.get("/api/v1/research").json() == []
         providers = client.get("/api/v1/research/providers").json()
-        assert len(providers) == 8
+        assert len(providers) == 10
         assert all(not info["configured_in_backend"] for info in providers.values())
         page = client.get("/").text
         assets = set(re.findall(r'(?:src|href)="(/static/[^"]+)"', page))

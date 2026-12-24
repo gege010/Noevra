@@ -50,6 +50,7 @@ Depth sets the limits:
 | `src/services/job_runtime.py` | Bound admission/concurrency, retain task ownership, interrupt work and close tasks on shutdown. |
 | `src/services/research_service.py` | Execute the research graph and coordinate durable status/results with transient events. Graph imports are deferred until work starts. |
 | `src/agents/` | The research loop above. `llm_factory.py` is the only place that constructs a provider client. |
+| `src/agents/subscription.py` | Claude and ChatGPT plans. Runs the installed Claude Code or Codex once per model call, with no tools, no project files and no API keys in its environment, and turns its errors into advice. Codex answers made with a tool are discarded. Off in production. |
 | `src/services/report_service.py`, `bibliography.py` | Typeset the PDF and write BibTeX from source records. |
 | `src/repositories/` | Persist jobs, settings without credentials, reports, source records and evidence. |
 | `src/db/` | Async storage, compatibility upgrades and local database process ownership. |

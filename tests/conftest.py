@@ -49,6 +49,8 @@ def block_unmocked_provider_network(monkeypatch):
 
     # Pages found by a search are never opened, not even as a DNS lookup.
     monkeypatch.setattr("src.agents.reading.resolve_public", no_lookup)
+    # Claude Code and Codex on this computer would spend the owner's plan.
+    monkeypatch.setattr("src.agents.subscription.find_program", lambda _provider: None)
     monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", blocked)
     monkeypatch.setattr(httpx.HTTPTransport, "handle_request", blocked_sync)
     # New SDKs may use httpx2 while the application uses httpx.

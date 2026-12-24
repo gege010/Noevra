@@ -44,4 +44,5 @@ Set `PYTHONUTF8=1` when a script prints report text. Restart the server after ch
 - Never print or commit `.env` values, or keys typed in the browser. Tab keys live in memory only.
 - `data/` holds the owner's library. Tests use a temporary folder; keep it that way.
 - Real runs spend the owner's provider quota. Prefer quick depth for checks.
-- When a static file changes in a release, raise the version in `src/__init__.py`, `pyproject.toml` and the `?v=` addresses in `index.html` together. A test checks they match.
+- Never raise the version without the owner's approval. It is 1.0.0. When a new one is approved, change `src/__init__.py`, `pyproject.toml` and the `?v=` addresses in `index.html` together; a test checks the page and the package agree.
+- Claude and ChatGPT plans are used only by running the vendor's own unmodified program (`src/agents/subscription.py`), on the owner's computer, without tools. Never read, store or pass on its sign-in token.
