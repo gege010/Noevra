@@ -14,6 +14,7 @@ import structlog
 from langchain_core.messages import HumanMessage, SystemMessage
 from pydantic import BaseModel
 
+from src.agents.capacity import effort as thinking
 from src.agents.contracts import json_object
 
 logger = structlog.get_logger()
@@ -80,7 +81,9 @@ def truncated(response) -> bool:
     )
 
 
-async def ask(create, state: dict, system: str, prompt: Prompt, *, temperature=0.1, max_tokens=0):
+async def ask(
+    create, state: dict, system: str, prompt: Prompt, *, temperature=0.1, max_tokens=0, effort=""
+):
     """Invoke the selected model, surviving per-minute limits and small request caps."""
     llm = create(
         provider=state.get("provider"),
@@ -90,6 +93,7 @@ async def ask(create, state: dict, system: str, prompt: Prompt, *, temperature=0
         base_url=state.get("base_url"),
         temperature=temperature,
         max_tokens=max_tokens or None,
+        effort=effort or thinking(state),
     )
     level = waits = 0
     while True:

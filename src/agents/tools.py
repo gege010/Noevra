@@ -17,7 +17,7 @@ from src.exceptions.handlers import TavilyRateLimitError
 logger = structlog.get_logger()
 settings = get_settings()
 
-USER_AGENT = {"User-Agent": "Noevra/3.0 (https://github.com/gege010/Noevra)"}
+USER_AGENT = {"User-Agent": "Noevra/1.0 (https://github.com/gege010/Noevra)"}
 # Seconds between requests that each public index asks anonymous readers to keep.
 PACE = {"api.crossref.org": 1.1, "export.arxiv.org": 3.0, "eutils.ncbi.nlm.nih.gov": 0.4}
 PATIENCE = 6.0
@@ -123,7 +123,7 @@ async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
                     abstract = _plain(abstract)
 
                 snippet = (
-                    abstract[:3000] if abstract else f"Published in {journal} ({year}). DOI: {doi}"
+                    abstract[:6000] if abstract else f"Published in {journal} ({year}). DOI: {doi}"
                 )
 
                 results.append(
@@ -192,7 +192,7 @@ def _parse_pubmed(xml_text: str) -> list[dict]:
         results.append(
             {
                 "title": first(r"<ArticleTitle[^>]*>(.*?)</ArticleTitle>").rstrip("."),
-                "snippet": abstract[:3000]
+                "snippet": abstract[:6000]
                 or f"PubMed Study (PMID: {pmid}). Journal: {journal} ({year}).",
                 "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/",
                 "pmid": pmid,
@@ -241,7 +241,7 @@ async def openalex_search(query: str, max_results: int = 8) -> list[dict]:
             results.append(
                 {
                     "title": _plain(item["display_name"]),
-                    "snippet": abstract[:3000],
+                    "snippet": abstract[:6000],
                     "url": url,
                     "open_url": openly.get("landing_page_url") or "",
                     "doi": doi,
@@ -323,7 +323,7 @@ async def open_full_texts(dois: list[str]) -> dict[str, str]:
                     "db": "pmc",
                     "term": " OR ".join(f'"{doi}"[DOI]' for doi in wanted),
                     "retmode": "json",
-                    "retmax": 10,
+                    "retmax": 20,
                 },
                 timeout=12.0,
             )
@@ -369,7 +369,7 @@ def _parse_arxiv_atom(xml_text: str) -> list[dict]:
         results.append(
             {
                 "title": _plain(title.group(1)) if title else "Unknown",
-                "snippet": _plain(summary.group(1) if summary else "")[:3000],
+                "snippet": _plain(summary.group(1) if summary else "")[:6000],
                 "url": link.group(1).strip() if link else "",
                 "arxiv_id": arxiv_id_match.group(1) if arxiv_id_match else "",
                 "authors": [a.strip() for a in authors],

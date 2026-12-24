@@ -57,6 +57,40 @@ def excerpt(text: str, wanted: set[str], limit: int = 900) -> str:
     return best or text[:limit].rsplit(" ", 1)[0]
 
 
+def portions(text: str, wanted: set[str], limit: int) -> list[str]:
+    """The paper itself when it fits, otherwise its most relevant stretches in their own order."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return [text]
+    blocks, size = [[]], 0
+    for row in sentences(text):
+        if size > 1500:
+            blocks.append([])
+            size = 0
+        blocks[-1].append(row)
+        size += len(row) + 1
+    joined = [" ".join(block) for block in blocks]
+
+    def value(index: int) -> float:
+        block = joined[index]
+        # Results carry figures; how a study was done stands early in the paper.
+        figures = min(len(re.findall(r"\d", block)) / 40, 3)
+        return len(terms(block) & wanted) + figures + (index < 3)
+
+    chosen, room = set(), limit
+    for index in sorted(range(len(joined)), key=value, reverse=True):
+        if len(joined[index]) < room:
+            chosen.add(index)
+            room -= len(joined[index]) + 1
+    result: list[str] = []
+    for index in sorted(chosen):
+        if index - 1 in chosen:
+            result[-1] += " " + joined[index]
+        else:
+            result.append(joined[index])
+    return result
+
+
 async def resolve_public(host: str) -> bool:
     """Refuse loopback, private and link-local targets reached through search results."""
     try:
@@ -108,7 +142,7 @@ async def read_page(url: str) -> str:
     """Readable text of a public HTML page, or an empty string when it cannot be read."""
     try:
         async with httpx.AsyncClient(
-            headers={"User-Agent": "Mozilla/5.0 (compatible; Noevra/3.0; research reader)"},
+            headers={"User-Agent": "Mozilla/5.0 (compatible; Noevra/1.0; research reader)"},
             timeout=httpx.Timeout(12, connect=6),
         ) as client:
             for _ in range(5):

@@ -7,13 +7,13 @@ from datetime import date
 import structlog
 
 from src.agents.calls import ResearchError, ask_json
+from src.agents.capacity import capacity
 from src.agents.contracts import ResearchPlan
 from src.agents.llm_factory import create_llm
 from src.agents.state import AgentState
 
 logger = structlog.get_logger()
 
-SEARCHES = {"quick": 3, "standard": 5, "deep": 8}
 ENGINES = {"biomedical": "pubmed", "cs_ai": "arxiv", "physics": "arxiv"}
 
 PLANNER_SYSTEM = """You plan literature searches for a careful researcher.
@@ -32,6 +32,21 @@ Choose an engine for each search:
 
 Write search queries as 3 to 7 plain keywords, always in English because the indexes are.
 Never use quotation marks, AND/OR operators, date ranges or full sentences: they return nothing."""
+
+
+# For models that know their field well enough to look for particular work.
+PLANNER_WIDE = """
+
+Plan as a specialist would:
+- Ask sub-questions whose answers decide the main question: the size and direction of the effect, for whom and under what conditions it holds, how it compares with the real alternative, and how good the evidence is. Do not split the question into rewordings of itself.
+- Use the vocabulary of the field, including the names of outcomes, methods and standard terms that papers use in titles.
+- When you know of a landmark trial, dataset, meta-analysis or critique, give one search to its distinctive title words. The search decides whether it exists; never state its results.
+- Make every search find something the others would miss."""
+
+
+PLANNER_STEPS = """
+
+Sub-questions that help: how large the effect is and in which direction; for whom and under what conditions it holds; how good the evidence is. Keep to the population the question is about. Do not ask about animals or laboratory work unless the question does."""
 
 
 def fallback_vectors(state: AgentState, count: int) -> list[dict]:
@@ -61,7 +76,8 @@ async def planner_node(state: AgentState) -> dict:
     vectors, contract = list(state.get("plan") or []), dict(state.get("contract") or {})
     approved = bool(vectors)
     if not approved:
-        count = SEARCHES.get(state.get("depth", "standard"), 5)
+        room = capacity(state)
+        count = room.searches.get(state.get("depth", "standard"), 5)
         guidance = state.get("guidance", "")
         prompt = f"""Question: {state["query"]}
 {f"What the researcher asked you to check: {guidance}" if guidance else ""}
@@ -70,7 +86,7 @@ Field: {state.get("domain_focus", "general")}
 Write titles, questions and scope in: {"Bahasa Indonesia" if state.get("language") == "id" else "English"}
 
 Plan exactly {count} searches, with at least one in each lane.
-Name 2 to {4 if count < 8 else 5} sub-questions that together answer the question. Each must be answerable from published evidence.
+Name 2 to {4 if state.get("depth") != "deep" else 5} sub-questions that together answer the question. Each must be answerable from published evidence.
 
 Return only this JSON:
 {{
@@ -86,7 +102,12 @@ Return only this JSON:
 }}"""
         try:
             plan = await ask_json(
-                create_llm, state, PLANNER_SYSTEM, prompt, ResearchPlan, max_tokens=2500
+                create_llm,
+                state,
+                PLANNER_SYSTEM + (PLANNER_WIDE if room.wide else PLANNER_STEPS),
+                prompt,
+                ResearchPlan,
+                max_tokens=2500,
             )
             vectors = [vector.model_dump() for vector in plan.vectors]
             contract = plan.contract.model_dump(mode="json") if plan.contract else {}

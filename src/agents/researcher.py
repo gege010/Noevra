@@ -5,12 +5,16 @@ from __future__ import annotations
 import asyncio
 from collections import Counter
 from datetime import date
+import json
 
 import structlog
 
-from src.agents.calls import ResearchError
-from src.agents.evidence import has_text
-from src.agents.reading import excerpt, read_page, terms
+from src.agents.calls import ResearchError, ask_json
+from src.agents.capacity import Capacity, capacity
+from src.agents.contracts import Selection
+from src.agents.evidence import UNTRUSTED_DATA, has_text
+from src.agents.llm_factory import create_llm
+from src.agents.reading import portions, read_page, terms
 from src.agents.state import AgentState
 from src.agents.tools import (
     SearchUnavailable,
@@ -24,9 +28,7 @@ from src.agents.tools import (
 
 logger = structlog.get_logger()
 
-PER_SEARCH = {"quick": 4, "standard": 6, "deep": 8}
 ENOUGH = 4
-PAGES_TO_READ = {"quick": 3, "standard": 6, "deep": 10}
 ENGINE_NAMES = {
     "openalex": "OpenAlex",
     "crossref": "Crossref",
@@ -96,24 +98,15 @@ def readable_url(source: dict) -> str:
     return source.get("url", "") if source.get("source_type") == "web" else ""
 
 
-async def read_sources(sources: list[dict], question: str, limit: int) -> int:
+async def read_sources(sources: list[dict], question: str, limit: int, room: Capacity) -> int:
     """Attach question-relevant excerpts from full text; the abstract always stays."""
     wanted = terms(question)
-    ranked = sorted(
-        sources,
-        key=lambda s: -len(wanted & terms(f"{s.get('title', '')} {s.get('passage', '')}")),
-    )
     semaphore = asyncio.Semaphore(4)
 
     def attach(source: dict, text: str) -> bool:
         if len(text) < 1500:
             return False
-        # The plan's words find the method; the title's words find the result.
-        found = [
-            excerpt(text, wanted, 1200),
-            excerpt(text, wanted | terms("result found effect increase decrease percent"), 1200),
-        ]
-        source["excerpts"] = list(dict.fromkeys(found))
+        source["excerpts"] = portions(text, wanted | terms(source.get("title", "")), room.kept_text)
         source["read"] = "full text"
         return True
 
@@ -121,10 +114,10 @@ async def read_sources(sources: list[dict], question: str, limit: int) -> int:
         async with semaphore:
             return attach(source, await read_page(readable_url(source)))
 
-    pages = [source for source in ranked if readable_url(source)][:limit]
+    pages = [source for source in sources if readable_url(source)][:limit]
     opened = sum(await asyncio.gather(*(read(source) for source in pages)))
     # Most records carry no address of an open copy, but a public archive may hold one.
-    closed = [s for s in ranked if s.get("doi") and s.get("read") != "full text"]
+    closed = [s for s in sources if s.get("doi") and s.get("read") != "full text"]
     if opened < limit and closed:
         texts = await open_full_texts([source["doi"] for source in closed])
         for source in closed:
@@ -133,14 +126,69 @@ async def read_sources(sources: list[dict], question: str, limit: int) -> int:
     return opened
 
 
+CHOICE_SYSTEM = """You choose which papers a researcher should read, from what a search returned.
+
+Judge each by its title and abstract:
+- Directness first: the same population, exposure, comparison and outcome as the question. Leave out animal, laboratory or neighbouring-topic work unless the question is about it.
+- Then strength: for effects, systematic reviews and large or long controlled studies above small or short ones; for facts, original data and official documents.
+- Keep the pivotal original studies as well as the reviews that pool them, and the best work that disagrees or finds nothing.
+- Prefer current work where it replaces older work. Of near-duplicates, keep one.
+Leaving out weak or off-topic papers is better than filling the list."""
+
+
+async def choose(state: AgentState, found: list[tuple[dict, dict]], limit: int) -> list:
+    """Let the model pick what to read. Without an answer the ranking by words stands."""
+    room = capacity(state)
+    offered = found[: room.offered]
+    rows = [
+        {
+            "n": n,
+            "title": source.get("title", "")[:250],
+            "year": str(source.get("published_date", ""))[:4],
+            "where": source.get("journal") or source.get("source_type", ""),
+            "cited_by": source.get("citation_count"),
+            "abstract": (source.get("snippet") or "")[: room.offered_text],
+        }
+        for n, (_, source) in enumerate(offered, 1)
+    ]
+    questions = (state.get("contract") or {}).get("must_resolve") or []
+    try:
+        answer = await ask_json(
+            create_llm,
+            state,
+            CHOICE_SYSTEM + UNTRUSTED_DATA,
+            f"""Question: {state["query"]}
+Sub-questions: {json.dumps(questions, ensure_ascii=False)}
+{f"The researcher asked: {state['guidance']}" if state.get("guidance") else ""}
+
+Papers:
+{json.dumps(rows, ensure_ascii=False)}
+
+Choose at most {limit}, most useful first. Return only this JSON:
+{{"keep": [3, 1]}}""",
+            Selection,
+        )
+    except ResearchError:
+        raise
+    except Exception as exc:
+        logger.warning("choice_failed", error_type=type(exc).__name__)
+        return found[:limit]
+    kept = [offered[n - 1] for n in dict.fromkeys(answer.keep) if 0 < n <= len(offered)]
+    # A later round may find nothing worth adding, but the first needs something to read.
+    return kept[:limit] or ([] if state.get("sources") else found[:limit])
+
+
 async def researcher_node(state: AgentState) -> dict:
     existing = list(state.get("sources", []))
     seen_urls = {s.get("url") for s in existing if s.get("url")}
     seen_dois = {s["doi"].casefold() for s in existing if s.get("doi")}
     seen_titles = {s["title"].casefold().strip() for s in existing if s.get("title")}
     depth = state.get("depth", "standard")
-    per_search = PER_SEARCH.get(depth, 6)
+    room = capacity(state)
+    per_search = room.per_search.get(depth, 6)
     limit = state.get("sources_limit", 20)
+    if depth == "quick":
+        limit = min(limit, 14 if room.wide else 8)
     first_round = not state.get("current_iteration", 0)
     # Keep room to act on what the first round fails to settle.
     may_return = state.get("max_iterations", 1) > 1 and depth != "quick"
@@ -218,11 +266,9 @@ async def researcher_node(state: AgentState) -> dict:
     subject = subject_of(state.get("plan") or tasks)
     relevant = [pair for pair in ranked if on_subject(pair[1], subject)]
     strays = [pair for pair in ranked if not on_subject(pair[1], subject)]
-    ranked = relevant if len(relevant) >= ENOUGH else relevant + strays
-    today, added = date.today().isoformat(), []
+    ranked = relevant if len(relevant) >= ENOUGH and not room.wide else relevant + strays
+    fresh = []
     for task, result in ranked:
-        if len(existing) + len(added) >= budget:
-            break
         url, doi = result.get("url", ""), (result.get("doi") or "").casefold()
         title = result.get("title", "").casefold().strip()
         if url in seen_urls or (doi and doi in seen_dois) or (title and title in seen_titles):
@@ -230,15 +276,20 @@ async def researcher_node(state: AgentState) -> dict:
         seen_urls.add(url)
         seen_dois.add(doi)
         seen_titles.add(title)
-        added.append(
-            {
-                **result,
-                "source_id": f"S-{len(existing) + len(added) + 1:02d}",
-                "accessed_at": today,
-                "lane": task.get("lane", "primary"),
-                "passage": result.get("passage") or result.get("snippet", ""),
-            }
-        )
+        fresh.append((task, result))
+    space = max(0, budget - len(existing))
+    chosen = await choose(state, fresh, space) if fresh and space else []
+    today = date.today().isoformat()
+    added = [
+        {
+            **result,
+            "source_id": f"S-{number:02d}",
+            "accessed_at": today,
+            "lane": task.get("lane", "primary"),
+            "passage": result.get("passage") or result.get("snippet", ""),
+        }
+        for number, (task, result) in enumerate(chosen, len(existing) + 1)
+    ]
     sources = existing + added
     if not sources:
         if trouble and not answered:
@@ -251,7 +302,8 @@ async def researcher_node(state: AgentState) -> dict:
     opened = await read_sources(
         added,
         f"{state['query']} {' '.join(task.get('search_query', '') for task in tasks)}",
-        PAGES_TO_READ.get(depth, 6),
+        room.pages.get(depth, 6),
+        room,
     )
     round_number = state.get("current_iteration", 0) + 1
     logger.info(
@@ -267,7 +319,9 @@ async def researcher_node(state: AgentState) -> dict:
             {
                 "node": "researcher",
                 "title": "Gathered sources" if first_round else "Searched again for what was open",
-                "detail": f"{len(added)} new sources from {len(requests)} searches; {opened} opened in full text."
+                "detail": f"{len(added)} new sources from {len(requests)} searches"
+                + (f", chosen from {len(fresh)}" if len(fresh) > len(added) else "")
+                + f"; {opened} opened in full text."
                 + trouble_note(trouble, answered),
                 "round": round_number,
                 "search_calls": len(requests),

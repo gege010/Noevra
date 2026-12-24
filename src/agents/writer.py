@@ -8,6 +8,7 @@ import re
 import structlog
 
 from src.agents.calls import ResearchError, ask, message_text, truncated
+from src.agents.capacity import capacity, effort
 from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.llm_factory import create_llm
 from src.agents.proofread import Headings, proofread, summary
@@ -16,22 +17,90 @@ from src.agents.state import AgentState
 
 logger = structlog.get_logger()
 
-LENGTHS = {"quick": "350 to 550", "standard": "800 to 1,300", "deep": "1,500 to 2,400"}
 OUTPUT_TOKENS = {"quick": 3000, "standard": 4000, "deep": 6500}
-QUOTE_LIMITS = (420, 260, 150)
 
 WRITER_SYSTEM = """You write research reports for a reader who will act on them and check them.
 
 Rules:
 1. Answer first. The opening section answers the question in two to four sentences, with how sure the evidence allows you to be.
 2. State only what the claim ledger establishes. End every factual sentence with the source numbers behind it, as separate markers: [2][5].
-3. Give the finding, its size, the population or setting, and the kind of study, when the ledger has them.
+3. Keep each study's comparison group as its passage names it. A study against usual habits, a placebo or no treatment does not answer a question about another alternative; say so.
+   Give the finding, its size, the population or setting, and the kind of study, when the ledger has them.
    Name the place and population only as that source's own passage or title gives them.
 4. Where a claim is contested, present both sides, cite both, and say what might explain the difference.
 5. Say plainly what the evidence does not settle. An unverified or stale claim is not a finding: never report it, cite it or give its numbers, and mention its subject only as an open question.
 6. Use a table only when it compares three or more studies or options on the same terms.
-7. Plain, exact prose in short paragraphs. No hype, no filler, no remarks about the report itself, no bibliography.
+7. Plain, exact prose in short paragraphs, not bullet points or labels such as "Conclusion:". No hype, no filler, no remarks about the report itself, no bibliography.
 8. The reader never sees the ledger. Do not mention it, its statuses or its codes."""
+
+
+# Craft for models that can carry a long argument.
+WRITER_WIDE = """
+
+Write as the lead author of a review that specialists will read closely and someone will act on. What sets such work apart:
+
+Argument
+- Reason across studies. A paragraph makes one point and brings together whatever bears on it; never give each paper its own paragraph in turn.
+- Weigh, do not count. Say which study bears most directly on the question and why: its design, comparison, size, duration and outcome. Let that decide what you conclude when results pull apart.
+- Give each key result once, in full: the size with its interval, against what, in whom, after how long. Then say what it means for the question.
+- Keep apart what readers confuse: no evidence of a difference and evidence of no difference; an association and an effect; a statistical and a practical difference; the outcome measured and the outcome asked about.
+- Before you write, find the result in the ledger that most threatens your answer, and the longest or largest direct test. Both belong in the report, whichever way they point.
+- When studies disagree, look for the reason in their populations, comparisons, doses, durations and measures, and say whether it is shown or only plausible.
+- Reviews that pool the same trials are not separate confirmations.
+
+Use of the material
+- Findings come only from the claim ledger. "Studies" gives the studies' own words about how they were done: use it to describe and weigh them, never as a new finding.
+- A judgement of yours, such as calling evidence weak, must rest on facts stated beside it.
+
+Prose
+- Open with the answer itself, not with background. A reader who stops there knows what is true, how sure it is and the main reason for doubt.
+- Lead each paragraph with its point. Prefer concrete subjects and active verbs. Vary the length of sentences. Explain a technical term in a few words when it first appears.
+- Write impersonally: no "I", "we" or "me", and nothing about what was available, retrieved or read. Never write that a study did not report, give or measure something unless its own words say so: you may hold only part of it. Leave a missing detail out.
+- Introduce a study before you refer back to it, and refer to it by what it is ("the 28-trial meta-analysis"), not by its year alone.
+- Before a comparison of studies, state the results being compared.
+- State a limitation once, where it matters most. Be confident where the evidence is strong and specific about doubt where it is not; do not hedge every sentence.
+- No signposting ("it is important to note", "overall", "in conclusion"), no rhetorical questions, no repetition of the answer at the end of sections."""
+
+
+# The same aims in fewer words, for models that lose the thread of long instructions.
+WRITER_STEPS = """
+
+How to write it well:
+- Each paragraph makes one point and brings together the studies that bear on it. Do not go through the papers one by one.
+- Give the most direct and strongest study first, and say what kind of study it is, how large and how long, using "Studies".
+- With every number say what was compared with what, and in whom.
+- Report the result that argues most strongly against your answer.
+- "No difference was found" does not mean "they are the same". An association is not an effect.
+- Never write that a study "did not report" something: you may hold only part of it.
+- Never write "source 3" or "the same source"; name the study by what it is. No "I" or "we"."""
+
+
+def left_out(ledger: list[dict], cited: set[int]) -> list[str]:
+    """Established findings whose sources the draft never cites, so an omission is a choice."""
+    return [
+        claim["claim"]
+        for claim in ledger
+        if claim["passages"] and not {p["source"] for p in claim["passages"]} & cited
+    ]
+
+
+def studies_view(sources: list[dict], used: set[int]) -> str:
+    """How the studies were done, in their own words."""
+    rows = {
+        str(n): {
+            "title": source.get("title", "")[:250],
+            "year": str(source.get("published_date", ""))[:4],
+            "read": source.get("read", ""),
+            "in_its_words": source.get("details") or [],
+        }
+        for n, source in enumerate(sources, 1)
+        if n in used
+    }
+    return "Studies:\n" + json.dumps(rows, ensure_ascii=False)
+
+
+def without_references(draft: str) -> str:
+    return re.split(r"(?m)^## (?:References|Daftar pustaka)\s*$", draft)[0].strip()
 
 
 def told(claim: dict) -> str | None:
@@ -119,38 +188,54 @@ async def writer_node(state: AgentState) -> dict:
         i: format_reference(source, state.get("citation_style", "ieee"))
         for i, source in enumerate(sources, 1)
     }
-    view = ledger_view(ledger, numbers, QUOTE_LIMITS[0])
+    room = capacity(state)
+    view = ledger_view(ledger, numbers, room.quotes[0])
     allowed = {p["source"] for claim in view for p in claim["passages"]}
     questions = contract.get("must_resolve") or []
     revision = state.get("gap_analysis") if state.get("revision_count") else None
     opening = "Jawaban" if indonesian else "Answer"
     disagree = "Di mana sumber berbeda" if indonesian else "Where sources disagree"
     remaining = "Yang belum terjawab" if indonesian else "What remains open"
+    strength = (
+        "Seberapa kuat buktinya" if indonesian else "How strong the evidence is"
+    ) * room.wide
+    earlier = without_references(state.get("draft", "")) if revision else ""
+    asked = "\n".join(f"- {q}" for q in questions) or "- the question itself"
+    sections = (
+        f"""then ## sections that build the argument, each with a heading that states what was found. Between them they must settle, or say what is known about, every sub-question:
+{asked}
+## {strength}   (what the conclusion rests on, and what most limits it)"""
+        if room.wide
+        else f"""then one ## section for each sub-question, with a heading that says what was found:
+{asked}"""
+    )
 
     def prompt(level: int) -> str:
         listed = sorted(allowed) or list(references)
         records = "\n".join(f"[{i}] {references[i]}" for i in listed)
+        studies = studies_view(sources, set(listed))
         return f"""Question: {state["query"]}
-Length: {LENGTHS.get(depth, LENGTHS["standard"])} words. Shorter is right when the evidence is thin.
+Length: {room.lengths.get(depth, room.lengths["standard"])} words. Shorter is right when the evidence is thin.
 Language: {"Bahasa Indonesia, formal and natural" if indonesian else "English"}
 {f"The researcher asked you to cover: {state['guidance']}" if state.get("guidance") else ""}
 
 Structure, as Markdown:
 # a title that states the finding
 ## {opening}   (cite the source numbers here too)
-then one ## section for each sub-question, with a heading that says what was found:
-{chr(10).join(f"- {q}" for q in questions) or "- the question itself"}
+{sections}
 ## {disagree}   (only if a claim is contested)
 ## {remaining}
 
 Claim ledger:
-{json.dumps(ledger_view(ledger, numbers, QUOTE_LIMITS[level]), ensure_ascii=False)}
+{json.dumps(ledger_view(ledger, numbers, room.quotes[level]), ensure_ascii=False)}
+{studies}
 
 Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "status": row.get("status")} for row in state.get("coverage", [])], ensure_ascii=False)}
 
 {len(references)} retrieved source records; metadata is not claim verification. Citable numbers:
 {records}
-{f"An earlier draft was reviewed. Fix this: {revision}" if revision else ""}"""
+{f"An earlier draft was reviewed. Fix this: {revision}" if revision else ""}
+{f"Revise the earlier draft: repair every fault named above, keep what was not faulted, and return the whole report. Earlier draft:{chr(10)}{earlier}" if earlier else ""}"""
 
     draft, problem = "", ""
     if allowed or not state.get("verification_report"):
@@ -175,7 +260,7 @@ Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "statu
     proof = None
     if draft and not problem and allowed:
         read, proof = await proofread(
-            state, draft, sources, ledger, Headings(opening, disagree, remaining)
+            state, draft, sources, ledger, Headings(opening, disagree, remaining, strength)
         )
         if cited_numbers(read):
             draft = read
@@ -239,15 +324,25 @@ def evidence_only(state: AgentState, ledger: list[dict], indonesian: bool) -> st
     return draft
 
 
+def placed(match: re.Match) -> str:
+    """Markers written after a full stop, moved inside it."""
+    markers = "".join(re.findall(r"\[\d{1,3}\]", match[1]))
+    space = " " if match[1] != match[1].rstrip() else ""
+    return f" {markers}.{space}"
+
+
 async def compose(state: AgentState, prompt, numbers: dict[str, int]) -> str:
     try:
         response = await ask(
             create_llm,
             state,
-            WRITER_SYSTEM + UNTRUSTED_DATA,
+            WRITER_SYSTEM
+            + (WRITER_WIDE if capacity(state).wide else WRITER_STEPS)
+            + UNTRUSTED_DATA,
             prompt,
             temperature=0.2,
             max_tokens=OUTPUT_TOKENS.get(state.get("depth", "standard"), 4000),
+            effort=effort(state, demanding=True),
         )
     except ResearchError:
         raise
@@ -257,6 +352,11 @@ async def compose(state: AgentState, prompt, numbers: dict[str, int]) -> str:
     if truncated(response):
         raise ResearchError("The model stopped before finishing the report. Choose a lower depth.")
     draft = without_codes(normalise_citations(message_text(response.content)), numbers)
+    # A marker without a number cites nothing.
+    draft = re.sub(r"[ \t]*\[\s*\](?!\()", "", draft)
+    # Markers belong to the sentence they follow, once each.
+    draft = re.sub(r"(\[\d{1,3}\])(?:\s*\1)+", r"\1", draft)
+    draft = re.sub(r"\.[ \t]*((?:\[\d{1,3}\][ \t]*)+)(?=\s|$)(?!\()", placed, draft)
     # One level of sections, separated by their headings alone.
     draft = re.sub(r"(?m)^#{3,}(?=\s)", "##", draft)
     draft = re.sub(r"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$\n?", "", draft)

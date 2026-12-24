@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 from pathlib import Path
+from sqlalchemy import event
 from sqlalchemy.ext.asyncio import AsyncSession, create_async_engine, async_sessionmaker
 from sqlalchemy.orm import DeclarativeBase
 from src.config import get_settings
@@ -12,7 +13,18 @@ engine = create_async_engine(
     settings.database_url,
     echo=False,
     pool_pre_ping=True,
+    # Investigations running side by side save their steps at the same moments.
+    connect_args={"timeout": 30} if settings.database_url.startswith("sqlite") else {},
 )
+
+if engine.url.drivername.startswith("sqlite"):
+
+    @event.listens_for(engine.sync_engine, "connect")
+    def let_readers_and_writers_overlap(connection, _record) -> None:
+        cursor = connection.cursor()
+        cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
 
 async_session_maker = async_sessionmaker(
     engine,

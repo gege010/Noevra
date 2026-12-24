@@ -6,6 +6,7 @@ A separate reading judges each sentence; code decides what stays, changes or goe
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 import json
 import re
@@ -16,6 +17,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from src.agents.audit import whole_sentence
 from src.agents.calls import ask_json, notify
+from src.agents.capacity import capacity
 from src.agents.evidence import UNTRUSTED_DATA, corpus_passages
 from src.agents.llm_factory import create_llm
 from src.agents.reading import excerpt, terms
@@ -23,8 +25,7 @@ from src.agents.references import cited_numbers
 
 logger = structlog.get_logger()
 
-BATCH = 8
-SOURCE_TEXT = (2600, 1400, 700)
+AT_A_TIME = 3
 MARKERS = re.compile(r"\s*\[\d{1,3}\](?!\()")
 FIGURE = re.compile(r"\d+(?:[.,]\d+)*")
 LEAD = re.compile(r"^\s*(?:(?:[-*+]|\d{1,2}[.)])\s+|>\s*)?")
@@ -33,6 +34,12 @@ SHORT = re.compile(r"(?:\b(?:et al|vs|e\.g|i\.e|cf|ca|approx|Dr|Prof|No|Fig|dkk|
 
 LINKING = re.compile(
     r"^(?:additionally|also|furthermore|moreover|in addition|however|therefore|thus|hence|selain itu|namun|lebih lanjut|oleh karena itu|karena itu|dengan demikian),\s+",
+    re.IGNORECASE,
+)
+
+# A sentence that only points back at the one before it.
+POINTING = re.compile(
+    r"^(?:this|these|those|such|that|both|hal ini|hal tersebut|ini|temuan ini|kedua(?:nya)?)\b",
     re.IGNORECASE,
 )
 
@@ -50,9 +57,17 @@ For every sentence choose one verdict:
 - "absent": the texts do not say it. This includes a statement that other studies exist, or do not exist, when no text says so.
 - "open": it asserts nothing about the subject. It only says that the evidence here leaves something unsettled, or that research is needed.
 
+Check the comparison group of every result. If the text compares with usual habits, a placebo or no treatment and the sentence names another alternative, the verdict is "absent".
+
 A sentence may cite the wrong source. Judge it by all the texts, and name in "found_in" the numbers of the sources that say it.
 "unmatched_figures" lists numbers that occur in none of the texts. They are usually wrong.
 For "partly", copy into "added" the exact words of the sentence that go beyond the texts. If you cannot point at such words, the verdict is "stated". Also give "correction": the same sentence cut down to what the texts state, in the same language, adding nothing. Otherwise leave both empty."""
+
+
+# A long report also reasons about its evidence, and good reasoning is not an invention.
+PROOF_WIDE = """
+
+Some sentences weigh the evidence instead of reporting it, for example that a result rests on one small trial, that two studies point in different directions, or that they measured different outcomes. Judge the facts they rest on: "stated" when those are in the texts and the conclusion follows from them, "partly" or "absent" when a fact is missing or the conclusion goes further. That a study did not report or measure something is "absent" unless its text says so, because the text here may be only part of it."""
 
 
 class Reading(BaseModel):
@@ -90,11 +105,17 @@ class Headings:
     opening: str
     disagree: str
     remaining: str
+    strength: str = ""
 
     def role(self, heading: str) -> str:
-        names = {"opening": self.opening, "disagree": self.disagree, "remaining": self.remaining}
+        names = {
+            "opening": self.opening,
+            "disagree": self.disagree,
+            "remaining": self.remaining,
+            "strength": self.strength,
+        }
         text = heading.strip("# *").casefold()
-        return next((role for role, name in names.items() if name.casefold() == text), "")
+        return next((role for role, name in names.items() if name and name.casefold() == text), "")
 
 
 @dataclass
@@ -209,7 +230,7 @@ def source_text(source: dict, ledger: list[dict], wanted: set[str], limit: int) 
         if entry.get("source_id") == source.get("source_id") and entry.get("passage")
     ]
     texts, room = [], limit
-    for text in [*passages, *corpus_passages(source)]:
+    for text in [*passages, *(source.get("details") or []), *corpus_passages(source)]:
         if room < 200 or any(text in known for known in texts):
             continue
         texts.append(excerpt(text, wanted, room))
@@ -224,10 +245,11 @@ async def read_units(
     result: dict[int, Reading] = {}
     used = sorted({n for unit in units for n in unit.sources if 0 < n <= len(sources)})
     known = set().union(*(figures(full_text(sources[n - 1])) for n in used))
-    waiting = [list(range(at, min(at + BATCH, len(units)))) for at in range(0, len(units), BATCH)]
-    asked_again = False
-    while waiting:
-        positions = waiting.pop(0)
+    room = capacity(state)
+    size = room.compared_at_once
+    turns = asyncio.Semaphore(AT_A_TIME if room.wide else 1)
+
+    async def read(positions: list[int]) -> None:
         batch = [units[position] for position in positions]
         wanted = terms(" ".join(unit.text for unit in batch))
         rows = []
@@ -240,7 +262,8 @@ async def read_units(
             texts = {
                 str(n): {
                     "title": sources[n - 1].get("title", "")[:200],
-                    "text": source_text(sources[n - 1], ledger, wanted, SOURCE_TEXT[level]),
+                    "year": str(sources[n - 1].get("published_date", ""))[:4],
+                    "text": source_text(sources[n - 1], ledger, wanted, room.compared_text[level]),
                 }
                 for n in used
             }
@@ -253,9 +276,15 @@ Sentences:
 Return only this JSON, with one entry per sentence:
 {{"readings": [{{"n": 1, "verdict": "stated | partly | absent | open", "found_in": [{used[0] if used else 1}], "added": "", "correction": ""}}]}}"""
 
-        reply = await ask_json(
-            create_llm, state, PROOF_SYSTEM + UNTRUSTED_DATA, prompt, Readings, max_tokens=3500
-        )
+        async with turns:
+            reply = await ask_json(
+                create_llm,
+                state,
+                PROOF_SYSTEM + (PROOF_WIDE if room.wide else "") + UNTRUSTED_DATA,
+                prompt,
+                Readings,
+                max_tokens=3500,
+            )
         for row in reply.readings:
             if 0 < row.n <= len(batch):
                 added = plain(row.added)
@@ -266,11 +295,16 @@ Return only this JSON, with one entry per sentence:
                     row.verdict = "stated"
                 row.found_in = [n for n in dict.fromkeys(row.found_in) if n in used]
                 result[positions[row.n - 1]] = row
-        if not waiting and not asked_again:
-            # Models sometimes skip rows of a long list. Ask once more for those alone.
-            asked_again = True
-            left = [position for position in range(len(units)) if position not in result]
-            waiting = [left[at : at + BATCH] for at in range(0, len(left), BATCH)]
+
+    # Models sometimes skip rows of a long list. Ask once more for those alone.
+    for _ in range(2):
+        left = [position for position in range(len(units)) if position not in result]
+        failures = await asyncio.gather(
+            *(read(left[at : at + size]) for at in range(0, len(left), size)),
+            return_exceptions=True,
+        )
+        if not result:
+            raise next((f for f in failures if f), ValueError("No sentence was read."))
     return result
 
 
@@ -424,21 +458,41 @@ async def proofread(
             if position not in second or second[position].verdict not in ("stated", "open"):
                 changes[index] = ""
 
+    for index in range(1, len(units)):
+        unit, before = units[index], units[index - 1]
+        if (
+            changes.get(index - 1) == ""
+            and unit.kind == before.kind == "sentence"
+            and unit.line == before.line
+            and POINTING.match(unit.text)
+        ):
+            # What it points at is gone, so its reader could not tell what it says.
+            changes[index] = ""
+            moved.pop(index, None)
     record["recited"] = len(moved)
     changes |= moved
-    if not changes:
+    hollow = re.search(r"(?m)^## .*\n\s*(?=## |\Z)", draft)
+    if not changes and not hollow:
         return draft, record
     questions = (state.get("contract") or {}).get("must_resolve") or []
     headings = [i for i, line in enumerate(lines) if line.startswith("## ")]
     roles = [names.role(lines[i]) for i in headings]
     # Sections follow the sub-questions, but only a full set shows which is which.
     own = [i for i, role in enumerate(roles) if not role]
-    asked = {place: n for n, place in enumerate(own, 1)} if len(own) == len(questions) else {}
+    free = capacity(state).wide
+    asked = (
+        {place: n for n, place in enumerate(own, 1)}
+        if len(own) == len(questions) and not free
+        else {}
+    )
     # A heading that overstates falls back to the question it answers.
     stand_ins = {i: state["query"] for i, line in enumerate(lines) if line.startswith("# ")}
-    stand_ins |= {
-        headings[place]: questions[asked[place] - 1] if asked else state["query"] for place in own
-    }
+    for place in own:
+        words = terms(lines[headings[place]])
+        nearest = max(questions, key=lambda q: len(terms(q) & words), default=state["query"])
+        stand_ins[headings[place]] = (
+            questions[asked[place] - 1] if asked else nearest if free else state["query"]
+        )
     fillers = {
         place: established(ledger, sources)
         if role == "opening"
@@ -446,7 +500,7 @@ async def proofread(
         if place in asked
         else ""
         for place, role in enumerate(roles)
-        if role != "disagree"
+        if role not in ("disagree", "strength") and (role or not free)
     }
     text = fill_empty_sections(
         rebuild(lines, units, changes, stand_ins),
