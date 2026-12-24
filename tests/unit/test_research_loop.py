@@ -16,7 +16,7 @@ from src.agents.references import cited_numbers, format_reference, normalise_cit
 from src.agents.state import default_state
 from src.agents.supervisor import build_supervisor_graph
 from src.agents.tools import _abstract_from_index, _arxiv_query, _parse_pubmed
-from src.agents.writer import ledger_view, opening_problem
+from src.agents.writer import ledger_view, opening_problem, without_codes
 from src.services.bibliography import to_bibtex
 from src.services.report_service import ReportService
 
@@ -358,8 +358,6 @@ async def test_an_index_that_does_not_answer_is_named_and_replaced():
 
 
 def test_working_codes_never_reach_the_reader():
-    from src.agents.writer import without_codes
-
     assert (
         without_codes("Unclear. [C-03] Seen twice (C-01, S-02) [4].") == "Unclear. Seen twice [4]."
     )
@@ -400,3 +398,10 @@ def test_a_cut_passage_is_judged_with_the_sentence_it_came_from():
     )
     assert whole_sentence("More work is due.", source) == ""
     assert whole_sentence("not there", source) == whole_sentence("x", None) == ""
+
+
+def test_source_codes_in_running_text_become_citations():
+    text = without_codes(
+        "Pada studi S‑04, skor naik (S-01; C-02). Lihat C-03.", {"S-01": 1, "S-04": 4}
+    )
+    assert text == "Pada studi [4], skor naik [1]. Lihat."

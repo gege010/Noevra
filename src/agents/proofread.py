@@ -1,0 +1,486 @@
+"""Compare every sentence of a draft with the sources it cites, and keep only what they state.
+
+The writer sees checked claims but can still round them up or add a sentence of its own.
+A separate reading judges each sentence; code decides what stays, changes or goes.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+import json
+import re
+from typing import Literal
+
+import structlog
+from pydantic import BaseModel, Field, field_validator
+
+from src.agents.audit import whole_sentence
+from src.agents.calls import ask_json, notify
+from src.agents.evidence import UNTRUSTED_DATA, corpus_passages
+from src.agents.llm_factory import create_llm
+from src.agents.reading import excerpt, terms
+from src.agents.references import cited_numbers
+
+logger = structlog.get_logger()
+
+BATCH = 8
+SOURCE_TEXT = (2600, 1400, 700)
+MARKERS = re.compile(r"\s*\[\d{1,3}\](?!\()")
+FIGURE = re.compile(r"\d+(?:[.,]\d+)*")
+LEAD = re.compile(r"^\s*(?:(?:[-*+]|\d{1,2}[.)])\s+|>\s*)?")
+# A full stop after these does not end a sentence.
+SHORT = re.compile(r"(?:\b(?:et al|vs|e\.g|i\.e|cf|ca|approx|Dr|Prof|No|Fig|dkk|dll)|\b[A-Z])\.$")
+
+LINKING = re.compile(
+    r"^(?:additionally|also|furthermore|moreover|in addition|however|therefore|thus|hence|selain itu|namun|lebih lanjut|oleh karena itu|karena itu|dengan demikian),\s+",
+    re.IGNORECASE,
+)
+
+# Talk about how the report was made. Its reader never sees a ledger.
+WORKINGS = re.compile(
+    r"\bledger\b|\b(?:contested|unverified) claims?\b|\bmarked (?:as )?(?:un)?verified\b",
+    re.IGNORECASE,
+)
+
+PROOF_SYSTEM = """You compare sentences of a report with the texts of the sources they cite. You did not write the report. You are given everything the sources say; what is not there is not known.
+
+For every sentence choose one verdict:
+- "stated": the texts say this, together or alone. Plain rewording, translation, rounding and a fair summary of several texts are fine.
+- "partly": the texts say some of it, but it adds or overstates something: a result, a figure, a comparison, a population, a cause, a degree of certainty.
+- "absent": the texts do not say it. This includes a statement that other studies exist, or do not exist, when no text says so.
+- "open": it asserts nothing about the subject. It only says that the evidence here leaves something unsettled, or that research is needed.
+
+A sentence may cite the wrong source. Judge it by all the texts, and name in "found_in" the numbers of the sources that say it.
+"unmatched_figures" lists numbers that occur in none of the texts. They are usually wrong.
+For "partly", copy into "added" the exact words of the sentence that go beyond the texts. If you cannot point at such words, the verdict is "stated". Also give "correction": the same sentence cut down to what the texts state, in the same language, adding nothing. Otherwise leave both empty."""
+
+
+class Reading(BaseModel):
+    n: int
+    verdict: Literal["stated", "partly", "absent", "open"]
+    found_in: list[int] = []
+    added: str = ""
+    correction: str = ""
+
+    @field_validator("verdict", mode="before")
+    @classmethod
+    def lower(cls, value):
+        return str(value).strip().lower()
+
+    @field_validator("found_in", mode="before")
+    @classmethod
+    def numbers(cls, value):
+        rows = value if isinstance(value, list) else [value]
+        return [int(row) for row in rows if str(row).isdigit()]
+
+    @field_validator("correction", "added", mode="before")
+    @classmethod
+    def text(cls, value):
+        return value if isinstance(value, str) else ""
+
+
+class Readings(BaseModel):
+    readings: list[Reading] = Field(min_length=1)
+
+
+@dataclass
+class Headings:
+    """The section names the report always uses. They assert nothing themselves."""
+
+    opening: str
+    disagree: str
+    remaining: str
+
+    def role(self, heading: str) -> str:
+        names = {"opening": self.opening, "disagree": self.disagree, "remaining": self.remaining}
+        text = heading.strip("# *").casefold()
+        return next((role for role, name in names.items() if name.casefold() == text), "")
+
+
+@dataclass
+class Unit:
+    """One thing the report asserts: a sentence, a heading or a table row."""
+
+    text: str
+    kind: str
+    line: int
+    sources: set[int]
+
+
+def split_sentences(text: str) -> list[str]:
+    """Sentences with the citation markers that follow them; joined, they give the text back."""
+    parts, start = [], 0
+    for end in re.finditer(r"[.!?][\"”’')*]*(?:\s*\[\d{1,3}\](?!\())*\s+(?=[^\sa-z])", text):
+        if SHORT.search(text[start : end.start() + 1]):
+            continue
+        parts.append(text[start : end.end()])
+        start = end.end()
+    return [*parts, text[start:]] if text[start:] else parts
+
+
+def units_of(lines: list[str], names: Headings) -> list[Unit]:
+    """What there is to check. The section on what remains open asserts nothing to check."""
+    units: list[Unit] = []
+    section: list[Unit] = []
+    skipping = False
+
+    def close() -> None:
+        # A heading, or a paragraph without markers, rests on what its section cites.
+        cited = set().union(*(unit.sources for unit in section)) if section else set()
+        for unit in section:
+            unit.sources = unit.sources or cited
+        section.clear()
+
+    for number, line in enumerate(lines):
+        heading = re.match(r"(#{1,6})\s+(.*)", line)
+        if heading:
+            if len(heading[1]) > 1:
+                close()
+            role = names.role(heading[2])
+            skipping = role == "remaining"
+        if skipping or not line.strip():
+            continue
+        if heading:
+            asserts = not role and not heading[2].strip().endswith("?")
+            found = [] if not asserts else [Unit(heading[2].strip(), "heading", number, set())]
+        elif line.lstrip().startswith("|"):
+            following = lines[number + 1] if number + 1 < len(lines) else ""
+            if re.fullmatch(r"[\s|:-]+", line) or re.fullmatch(r"\s*\|[\s|:-]+", following):
+                continue
+            found = [Unit(line.strip(), "row", number, cited_numbers(line))]
+        else:
+            body = line[LEAD.match(line).end() :]
+            found = [
+                Unit(part.strip(), "sentence", number, cited_numbers(part))
+                for part in split_sentences(body)
+            ]
+            # Markers often stand once, after the last sentence they belong to.
+            for unit in found:
+                unit.sources = unit.sources or cited_numbers(body)
+        found = [unit for unit in found if len(MARKERS.sub("", unit.text).split()) > 3]
+        units += found
+        section += found
+    close()
+    every = set().union(*(unit.sources for unit in units)) if units else set()
+    for unit in units:
+        unit.sources = unit.sources or every
+    return units
+
+
+def figures(text: str) -> set[str]:
+    return {number.replace(",", ".") for number in FIGURE.findall(MARKERS.sub("", text))}
+
+
+def unmatched(text: str, known: set[str]) -> list[str]:
+    """Figures no source gives, allowing for one that was rounded."""
+
+    def rounds_to(number: str) -> bool:
+        places = len(number.partition(".")[2])
+        for other in known:
+            try:
+                if len(other.partition(".")[2]) > places and (
+                    abs(float(other) - float(number)) <= 0.5 * 10**-places + 1e-9
+                ):
+                    return True
+            except ValueError:
+                continue
+        return False
+
+    return sorted(n for n in figures(text) - known if not rounds_to(n))
+
+
+def plain(text: str) -> str:
+    """Letters and digits only, so typography cannot hide a match."""
+    return re.sub(r"[\W_]+", " ", MARKERS.sub("", text).casefold()).strip()
+
+
+def full_text(source: dict) -> str:
+    return " ".join(
+        [source.get("title", ""), str(source.get("published_date", "")), *corpus_passages(source)]
+    )
+
+
+def source_text(source: dict, ledger: list[dict], wanted: set[str], limit: int) -> list[str]:
+    """What a source says: first the passages already matched, then the text nearest the draft."""
+    passages = [
+        whole_sentence(entry["passage"], source) or entry["passage"]
+        for claim in ledger
+        for entry in claim.get("evidence", [])
+        if entry.get("source_id") == source.get("source_id") and entry.get("passage")
+    ]
+    texts, room = [], limit
+    for text in [*passages, *corpus_passages(source)]:
+        if room < 200 or any(text in known for known in texts):
+            continue
+        texts.append(excerpt(text, wanted, room))
+        room -= len(texts[-1])
+    return texts
+
+
+async def read_units(
+    state: dict, units: list[Unit], sources: list[dict], ledger: list[dict]
+) -> dict[int, Reading]:
+    """One verdict per unit, by position. Raises when the reading cannot be completed."""
+    result: dict[int, Reading] = {}
+    used = sorted({n for unit in units for n in unit.sources if 0 < n <= len(sources)})
+    known = set().union(*(figures(full_text(sources[n - 1])) for n in used))
+    waiting = [list(range(at, min(at + BATCH, len(units)))) for at in range(0, len(units), BATCH)]
+    asked_again = False
+    while waiting:
+        positions = waiting.pop(0)
+        batch = [units[position] for position in positions]
+        wanted = terms(" ".join(unit.text for unit in batch))
+        rows = []
+        for n, unit in enumerate(batch, 1):
+            row = {"n": n, "sentence": MARKERS.sub("", unit.text), "cites": sorted(unit.sources)}
+            strange = unmatched(unit.text, known)
+            rows.append(row | ({"unmatched_figures": strange} if strange else {}))
+
+        def prompt(level: int) -> str:
+            texts = {
+                str(n): {
+                    "title": sources[n - 1].get("title", "")[:200],
+                    "text": source_text(sources[n - 1], ledger, wanted, SOURCE_TEXT[level]),
+                }
+                for n in used
+            }
+            return f"""Sources:
+{json.dumps(texts, ensure_ascii=False)}
+
+Sentences:
+{json.dumps(rows, ensure_ascii=False)}
+
+Return only this JSON, with one entry per sentence:
+{{"readings": [{{"n": 1, "verdict": "stated | partly | absent | open", "found_in": [{used[0] if used else 1}], "added": "", "correction": ""}}]}}"""
+
+        reply = await ask_json(
+            create_llm, state, PROOF_SYSTEM + UNTRUSTED_DATA, prompt, Readings, max_tokens=3500
+        )
+        for row in reply.readings:
+            if 0 < row.n <= len(batch):
+                added = plain(row.added)
+                if row.verdict == "partly" and (
+                    not added or added not in plain(batch[row.n - 1].text)
+                ):
+                    # An objection that cannot point at its words is not one.
+                    row.verdict = "stated"
+                row.found_in = [n for n in dict.fromkeys(row.found_in) if n in used]
+                result[positions[row.n - 1]] = row
+        if not waiting and not asked_again:
+            # Models sometimes skip rows of a long list. Ask once more for those alone.
+            asked_again = True
+            left = [position for position in range(len(units)) if position not in result]
+            waiting = [left[at : at + BATCH] for at in range(0, len(left), BATCH)]
+    return result
+
+
+def with_markers(text: str, numbers: set[int]) -> str:
+    """A sentence with its markers inside the closing full stop."""
+    markers = "".join(f"[{n}]" for n in sorted(numbers))
+    text = text.strip()
+    if not markers:
+        return text
+    return f"{text[:-1]} {markers}." if text.endswith(".") else f"{text} {markers}"
+
+
+def recited(unit: Unit, found_in: list[int]) -> str:
+    """The same sentence pointing at the source that states it, when it pointed elsewhere."""
+    if unit.kind != "sentence" or not found_in or unit.sources & set(found_in):
+        return ""
+    return with_markers(MARKERS.sub("", unit.text), set(found_in))
+
+
+def usable_correction(unit: Unit, text: str, sources: list[dict]) -> str:
+    """A correction may only narrow: no new figure, no new source, no new length."""
+    text = " ".join(MARKERS.sub("", text).split())
+    before = MARKERS.sub("", unit.text)
+    known = figures(before).union(
+        *(figures(full_text(sources[n - 1])) for n in unit.sources if 0 < n <= len(sources))
+    )
+    if not text or unmatched(text, known) or len(text) > len(before) * 1.2 + 20:
+        return ""
+    if unit.kind == "row":
+        # Cells keep their own markers, so a reworded row cannot be trusted to.
+        return ""
+    if unit.kind == "heading":
+        return text.lstrip("#").strip().rstrip(".")
+    return with_markers(text, cited_numbers(unit.text))
+
+
+def tidy(line: str, before: str) -> str:
+    """Mend a line that lost a sentence: spacing, its opening word and its citations."""
+    lead = LEAD.match(before)[0]
+    body = " ".join(line[len(lead) :].split())
+    if not MARKERS.sub("", f" {body}").strip():
+        return "\0"
+    if before.lstrip().startswith("|"):
+        return line
+    first = before[len(lead) :].split(" ", 1)[0]
+    if not body.startswith(first):
+        # "Additionally" has nothing left to add to.
+        body = LINKING.sub("", body)
+        body = body[:1].upper() + body[1:]
+    if cited_numbers(before) and not cited_numbers(body):
+        body = with_markers(body, cited_numbers(before))
+    return lead + body
+
+
+def rebuild(
+    lines: list[str], units: list[Unit], changes: dict[int, str], stand_ins: dict[int, str]
+) -> str:
+    """Put corrections in place and take removed text out, leaving no empty shells."""
+    original, lines = lines, list(lines)
+    for index, new in changes.items():
+        unit = units[index]
+        if unit.kind == "heading":
+            new = new or stand_ins.get(unit.line, "")
+            if new:
+                lines[unit.line] = lines[unit.line].replace(unit.text, new)
+            continue
+        lines[unit.line] = lines[unit.line].replace(unit.text, new, 1)
+    for number in {units[index].line for index in changes if units[index].kind != "heading"}:
+        lines[number] = tidy(lines[number], original[number])
+    kept = [line.rstrip() for line in lines if line != "\0"]
+    text = "\n".join(kept)
+    # A table that lost every row keeps nothing worth showing.
+    text = re.sub(r"(?m)^\|.*\|\n\|[\s|:-]+\|\n?(?!\|)", "", text)
+    return re.sub(r"\n{3,}", "\n\n", text).strip()
+
+
+def established(ledger: list[dict], sources: list[dict], question: int = 0) -> str:
+    """Claims that passed both readings, with their sources; for one sub-question or for all."""
+    numbers = {source.get("source_id"): n for n, source in enumerate(sources, 1)}
+    rows = []
+    for claim in ledger:
+        if claim.get("status") != "supported" or (question and claim.get("question") != question):
+            continue
+        behind = {
+            numbers[entry["source_id"]]
+            for entry in claim.get("evidence", [])
+            if entry.get("stance") == "supports" and entry.get("source_id") in numbers
+        }
+        if behind:
+            markers = "".join(f"[{n}]" for n in sorted(behind))
+            rows.append(f"{claim['claim'].rstrip('. ')} {markers}.")
+    return " ".join(rows[:3])
+
+
+def fill_empty_sections(draft: str, fillers: dict[int, str], unsettled: str) -> str:
+    """Say what is established where nothing of a section was left, or drop a section nobody asked for."""
+    parts = re.split(r"(?m)^(?=## )", draft)
+    for position, part in enumerate(parts[1:]):
+        heading, _, body = part.partition("\n")
+        if not body.strip():
+            filler = fillers.get(position)
+            parts[position + 1] = "" if filler is None else f"{heading}\n{filler or unsettled}\n\n"
+    return "".join(parts).strip()
+
+
+async def proofread(
+    state: dict, draft: str, sources: list[dict], ledger: list[dict], names: Headings
+) -> tuple[str, dict]:
+    """The draft with unsupported text corrected or removed, and a record of what changed."""
+    lines = draft.split("\n")
+    units = units_of(lines, names)
+    record = {"checked": len(units), "complete": False, "changes": [], "recited": 0}
+    if not units:
+        return draft, record
+    await notify({"type": "note", "text": "Comparing each sentence with its sources"})
+    try:
+        first = await read_units(state, units, sources, ledger)
+    except Exception as exc:
+        logger.error("proofreading_failed", error_type=type(exc).__name__)
+        return draft, record
+    record["complete"] = len(first) == len(units)
+
+    changes: dict[int, str] = {}
+    moved: dict[int, str] = {}
+    for index, unit in enumerate(units):
+        if WORKINGS.search(unit.text) and index in first:
+            first[index].verdict = "absent"
+    for index, reading in first.items():
+        if reading.verdict == "stated":
+            text = recited(units[index], reading.found_in)
+            if text:
+                moved[index] = text
+        if reading.verdict in ("stated", "open"):
+            continue
+        partly = reading.verdict == "partly"
+        changes[index] = (
+            usable_correction(units[index], reading.correction, sources) if partly else ""
+        )
+    corrected = [index for index, new in changes.items() if new]
+    if corrected:
+        # A correction is new writing, so it is read like everything else.
+        rewritten = [
+            Unit(changes[i], units[i].kind, units[i].line, units[i].sources) for i in corrected
+        ]
+        try:
+            second = await read_units(state, rewritten, sources, ledger)
+        except Exception as exc:
+            logger.error("correction_not_checked", error_type=type(exc).__name__)
+            second = {}
+        for position, index in enumerate(corrected):
+            if position not in second or second[position].verdict not in ("stated", "open"):
+                changes[index] = ""
+
+    record["recited"] = len(moved)
+    changes |= moved
+    if not changes:
+        return draft, record
+    questions = (state.get("contract") or {}).get("must_resolve") or []
+    headings = [i for i, line in enumerate(lines) if line.startswith("## ")]
+    roles = [names.role(lines[i]) for i in headings]
+    # Sections follow the sub-questions, but only a full set shows which is which.
+    own = [i for i, role in enumerate(roles) if not role]
+    asked = {place: n for n, place in enumerate(own, 1)} if len(own) == len(questions) else {}
+    # A heading that overstates falls back to the question it answers.
+    stand_ins = {i: state["query"] for i, line in enumerate(lines) if line.startswith("# ")}
+    stand_ins |= {
+        headings[place]: questions[asked[place] - 1] if asked else state["query"] for place in own
+    }
+    fillers = {
+        place: established(ledger, sources)
+        if role == "opening"
+        else established(ledger, sources, asked[place])
+        if place in asked
+        else ""
+        for place, role in enumerate(roles)
+        if role != "disagree"
+    }
+    text = fill_empty_sections(
+        rebuild(lines, units, changes, stand_ins),
+        fillers,
+        "Bukti yang ditemukan belum menjawab bagian ini."
+        if state.get("language") == "id"
+        else "The evidence found does not settle this.",
+    )
+    record["changes"] = [
+        {
+            "was": MARKERS.sub("", units[i].text),
+            "now": MARKERS.sub(
+                "",
+                new or (stand_ins.get(units[i].line, "") if units[i].kind == "heading" else ""),
+            ),
+        }
+        for i, new in sorted(changes.items())
+        if i not in moved
+    ]
+    logger.info("proofread", checked=len(units), changed=len(changes))
+    return text, record
+
+
+def summary(record: dict) -> str:
+    """What the reading did, in words for the person."""
+    if not record["checked"]:
+        return ""
+    recited_count = record["recited"]
+    if not record["complete"] and not record["changes"] and not recited_count:
+        return " The comparison of each sentence with its sources did not finish."
+    corrected = sum(bool(change["now"]) for change in record["changes"])
+    removed = len(record["changes"]) - corrected
+    done = [f"{corrected} corrected"] * bool(corrected) + [f"{removed} removed"] * bool(removed)
+    done += [f"{recited_count} given the right citation"] * bool(recited_count)
+    text = f" Compared {record['checked']} statements with their sources: "
+    text += f"{', '.join(done)}." if done else "all of them hold."
+    return text + ("" if record["complete"] else " Some could not be compared.")

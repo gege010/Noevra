@@ -24,7 +24,7 @@ const state = {
   deleting: null,
 };
 const DEPTHS = {
-  quick: "3 searches, one round. About 1 to 2 minutes.",
+  quick: "3 searches, one round. About 1 to 3 minutes.",
   standard: "5 searches, then another round for whatever is still open. About 2 to 6 minutes.",
   deep: "8 searches and up to three rounds, with more sources read in full. About 5 to 15 minutes.",
 };
@@ -502,7 +502,7 @@ function startClock(id) {
 }
 function followRun(id, job) {
   state.runDrawn = "";
-  state.waiting = null;
+  state.waiting = state.note = null;
   $("activeQueryTitle").textContent = questionOf(job) || "Investigation";
   $("runningView").dataset.job = id;
   renderRun(job);
@@ -530,6 +530,8 @@ function renderRun(job) {
     ? state.waiting.text
     : failed
     ? "Stopped before the report was finished."
+    : state.note?.after === logs.length && job.status === "writing"
+    ? state.note.text
     : `${job.current_step}${job.status === "researching" && rounds ? `, round ${rounds + 1}` : ""}`;
   $("runMap").classList.toggle("working", !failed && !waiting);
   if (state.logDrawn !== `${job.job_id}/${logs.length}`) {
@@ -562,7 +564,11 @@ function logEntry(log) {
   const found = log.node === "researcher" && log.sources?.length
     ? `<details class="found"><summary>See what was found</summary><ul>${log.sources.map((s) => `<li>${laneMark(s.lane)}${esc(s.title || "Untitled source")}</li>`).join("")}</ul></details>`
     : "";
-  return `<li class="leg"><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}${found}</li>`;
+  const changes = log.proofread?.changes || [];
+  const changed = changes.length
+    ? `<details class="found"><summary>See what was changed</summary><ul class="edits">${changes.map(({ was, now }) => `<li><span><del>${inlineMarkdown(was)}</del>${now ? `<ins>${inlineMarkdown(now)}</ins>` : "<small>Removed</small>"}</span></li>`).join("")}</ul></details>`
+    : "";
+  return `<li class="leg"><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}${found}${changed}</li>`;
 }
 async function refreshRun(id) {
   if (state.jobId !== id) return;
@@ -590,6 +596,11 @@ function connectStream(id) {
   ));
   for (const type of ["status", "node_complete", "done"])
     stream.addEventListener(type, () => refreshRun(id));
+  stream.addEventListener("note", (event) => {
+    // A step within a stage; it stands until the next saved step.
+    state.note = { text: JSON.parse(event.data).text, after: state.run?.step_logs?.length || 0 };
+    if (state.run) renderRun(state.run);
+  });
   stream.addEventListener("waiting", (event) => {
     const { seconds, reason } = JSON.parse(event.data);
     state.waiting = {

@@ -140,7 +140,7 @@ async def start_research(
         status="queued",
         stream_url=f"/api/v1/research/{job_id}/stream",
         estimated_duration={
-            "quick": "1-2 minutes",
+            "quick": "1-3 minutes",
             "standard": "2-6 minutes",
             "deep": "5-15 minutes",
         }[request.depth],

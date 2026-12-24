@@ -14,7 +14,7 @@ Students, researchers and analysts who will be asked "how do you know?". They ma
 2. **Search.** Queries OpenAlex, Crossref, arXiv, PubMed and the web, and opens full text where it is public.
 3. **Check.** Pulls exact passages, writes claims from them, then has a separate reading judge whether each passage really supports the claim.
 4. **Return.** Searches again for whatever is still open, within the depth the person chose.
-5. **Write and review.** Writes from checked claims only. A reviewer can send the draft back, or send the agents back to search.
+5. **Write and review.** Writes from checked claims only, then compares every sentence with its sources and corrects or removes what they do not state. A reviewer can send the draft back, or send the agents back to search.
 
 ## Promises
 

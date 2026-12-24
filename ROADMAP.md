@@ -2,7 +2,13 @@
 
 Where the work stands. Update this file with every change that finishes or opens an item.
 
-## Now: 3.3.0
+## Now: 3.4.0
+
+- Every sentence, heading and table row of a draft is compared with its sources. What they do not state is corrected or removed, a wrong citation is replaced by the right one, and the method page lists each change.
+
+Measured on two saved reports with known faults: it removed the invented and misread statements and kept the true findings. Then tried in three live quick runs, two of them in Indonesian. The model decides each case, so results vary between runs, and a loose summary can still pass. Quick runs now take up to about three minutes when the provider limits requests per minute.
+
+## 3.3.0
 
 - Search keeps to the pace each public index asks for. When one does not answer, Crossref and PubMed fill in, and the report says which index was missing.
 - Papers held in open access by PubMed Central are read in full, even when OpenAlex is unavailable.
@@ -12,7 +18,7 @@ Where the work stands. Update this file with every change that finishes or opens
 
 Checked with real quick runs on Groq `openai/gpt-oss-20b`, read against their passages. Pages were checked at 375, 900 and 1440 pixels, in light and dark.
 
-Known limits: on one saved false comparison the second reading caught the error in one of two tries, so a "supported" mark still deserves a look at its passage. The writer can still add a general sentence no passage states; in the last run it said some small studies found nothing.
+Known limits: on one saved false comparison the second reading caught the error in one of two tries, so a "supported" mark still deserves a look at its passage.
 
 ## 3.2.0
 
@@ -35,7 +41,6 @@ Checked with real runs on Groq `openai/gpt-oss-20b`: two at standard depth and o
 
 ## Next
 
-- **Check each sentence of the draft against the passages it cites.** The reviewer accepted a sentence that its source does not state.
 - **Check deep depth with a real run.** Only quick and standard have been tried with a live model.
 - **Measure research quality.** A fixed set of questions with known answers: contradictory studies, outdated facts, invented citations, instructions hidden in pages, too little evidence.
 - **Notice shared origins.** Two papers on the same dataset, or a preprint and its article, should not count as two independent stations.

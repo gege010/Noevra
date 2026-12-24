@@ -48,6 +48,7 @@ Blue means "you can act on this". Status colours belong to claims, and each stat
 - **Progress.** Five bars: filled for done, moving for now, pale for later, with the time since the question was asked.
 - **Claim strip.** One mark per claim under the report title. Each opens its claim.
 - **Citation.** A small round number that opens its passage. Pointing at it or focusing it previews the passage in place.
+- **Change list.** On the method page, a removed sentence is struck through; a corrected one shows its new wording below.
 - **Passage.** Hangs from its claim on a line that ends in a source point: solid for, dashed against, dotted when it does not settle the claim.
 
 ## Layout
