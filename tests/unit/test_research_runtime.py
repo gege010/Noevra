@@ -13,6 +13,7 @@ from src.db.database import Base
 from src.repositories.job_repository import JobRepository
 from src.services.job_runtime import JobRuntime
 from src.services.report_service import ReportService
+from src.services.research_service import ResearchService
 
 
 @pytest.mark.asyncio
@@ -132,3 +133,29 @@ def test_unicode_pdf_preserves_academic_characters():
     assert bytes(pdf).startswith(b"%PDF-")
     text = " ".join(page.extract_text() for page in PdfReader(BytesIO(pdf)).pages)
     assert "α" in text and "β" in text and "Étude" in text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("draft", ["# T\n\nA finished draft [1].", ""])
+async def test_a_finished_draft_outlives_the_time_limit(draft):
+    async def steps(state, config):
+        sources = [dict(source_id="S-01", title="A", excerpts=["the whole paper"])]
+        yield {"writer": dict(draft=draft, sources=sources, status="reviewing", step_logs=[])}
+        await asyncio.sleep(30)
+
+    service = ResearchService(MagicMock())
+    service._repo = AsyncMock()
+    service._repo.get.return_value = SimpleNamespace(query="Q?")
+    graph = SimpleNamespace(astream=steps)
+    with (
+        patch("src.agents.supervisor.get_supervisor_graph", return_value=graph),
+        patch("src.services.research_service.time_limit", return_value=0.2),
+    ):
+        await service.run_research("job")
+    if not draft:
+        assert "ran out of time" in service._repo.update_error.await_args.args[1]
+        return
+    saved = service._repo.update_result.await_args.kwargs
+    assert saved["report_markdown"] == draft
+    assert "last complete draft" in saved["step_logs_json"][-1]["detail"]
+    assert "excerpts" not in saved["sources_json"][0], "whole papers are not stored"

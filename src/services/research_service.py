@@ -80,6 +80,19 @@ def tracing(allowed: bool):
     )
 
 
+def stopped_at_limit(state: dict) -> dict:
+    """A finished draft outlives the time limit; only its last revision or review is missing."""
+    detail = "Time ran out during the last revision or review. This is the last complete draft."
+    entry = {"node": "reviewer", "title": "Stopped at the time limit", "detail": detail}
+    critique = state.get("review_critique") or {}
+    entry["critique"] = {
+        **critique,
+        "verdict": critique.get("verdict") or "UNAVAILABLE",
+        "weaknesses": [detail, *(critique.get("weaknesses") or [])],
+    }
+    return {**state, "step_logs": [*state.get("step_logs", []), entry]}
+
+
 class ResearchService:
     def __init__(self, db: AsyncSession):
         self._db = db
@@ -213,7 +226,12 @@ class ResearchService:
 
             notifier.set(relay)
             with tracing(allowed=not api_key):
-                final_state = await asyncio.wait_for(run_graph(), timeout=limit)
+                try:
+                    final_state = await asyncio.wait_for(run_graph(), timeout=limit)
+                except asyncio.TimeoutError:
+                    if not state.get("draft"):
+                        raise
+                    final_state = stopped_at_limit(state)
 
             draft = final_state.get("draft", "")
             raw_sources = final_state.get("sources", [])
