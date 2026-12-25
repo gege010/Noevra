@@ -223,7 +223,14 @@
           <h1 id="activeQueryTitle" tabindex="-1"></h1>
           <div class="scale" id="researchStages" role="group" aria-label="Research stages"></div>
           <div class="run-now"><p id="progressLabel" role="status"></p><time id="runElapsed" aria-label="Time elapsed"></time></div>
-          <div id="runFailure" class="run-failure" hidden></div>
+          <div id="runFailure" class="run-failure" hidden>
+            <p id="runFailureReason"></p>
+            <p id="resumeNote">The finished steps are saved. The rest goes to <b id="resumeModel">the model you choose</b>. <button class="source-link" type="button" data-action="model">Change model</button></p>
+            <div class="run-failure-actions">
+              <button id="resumeBtn" class="primary-button" type="button" data-resume>Continue from here</button>
+              <button id="retryBtn" class="primary-button" type="button" data-retry>Edit and run again</button>
+            </div>
+          </div>
           <ol id="activityLog" class="run-log"></ol>
           <div class="run-actions">
             <button class="secondary-button" id="cancelResearchBtn" type="button">Cancel</button>
