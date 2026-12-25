@@ -203,6 +203,7 @@ async def test_pages_that_refuse_to_open_are_extracted_and_make_room_for_others(
         researcher, "read_page", AsyncMock(side_effect=lambda url: body if url[-1] == "3" else "")
     )
     monkeypatch.setattr(researcher, "extract_pages", extract)
+    sources[1]["read"] = "full text"  # as a saved report has it, without the text itself
     assert await researcher.read_sources(sources, "When does the rule apply?", 2, WIDE) == 2
     assert [source.get("read") for source in sources] == [None, "full text", "full text"]
     assert extract.await_args_list[0].args[0] == ["https://x.test/1", "https://x.test/2"]
