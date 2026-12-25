@@ -221,12 +221,12 @@ function showFormError(message, field) {
   if (field) $(field).focus();
 }
 /* The model connection a request travels with. The key stays in this tab's memory. */
-function connection(provider = state.provider, model = state.model) {
-  const own = state.connections[provider] || {};
-  const local = ["ollama", "custom"].includes(provider);
+function connection() {
+  const own = state.connections[state.provider] || {};
+  const local = ["ollama", "custom"].includes(state.provider);
   return {
-    provider,
-    model,
+    provider: state.provider,
+    model: state.model,
     auth_type: own.auth === "oauth" ? "oauth" : "api_key",
     api_key: own.key || null,
     base_url: local ? own.endpoint || null : null,
@@ -610,9 +610,11 @@ function renderRun(job) {
   }
   $("cancelResearchBtn").hidden = $("runNote").hidden = failed;
   $("runFailure").hidden = !failed;
-  if (failed)
-    $("runFailure").innerHTML =
-      `<p>${esc(job.error || "The investigation stopped.")}</p>${job.can_resume ? "<p>The finished steps are saved.</p>" : ""}<div class="run-failure-actions">${job.can_resume ? '<button class="primary-button" type="button" data-resume>Continue from here</button>' : ""}<button class="${job.can_resume ? "secondary" : "primary"}-button" type="button" data-retry="${esc(job.job_id)}">Edit and run again</button></div>`;
+  if (failed) {
+    $("runFailureReason").textContent = job.error || "The investigation stopped.";
+    $("resumeNote").hidden = $("resumeBtn").hidden = !job.can_resume;
+    $("retryBtn").className = `${job.can_resume ? "secondary" : "primary"}-button`;
+  }
   const sources = logs.flatMap((log) => (log.node === "researcher" ? log.sources || [] : []));
   const claims = logs.findLast((log) => log.node === "verifier")?.claims || [];
   const drawn = `${sources.length}/${claims.length}`;
@@ -725,12 +727,14 @@ async function cancelRun() {
     notify(error.message, true);
   }
 }
-/* Goes on after the last finished step, with the model the investigation began with. */
+/* Goes on after the last finished step with the chosen model: the first one may be out of quota. */
 async function resumeRun(button) {
   const job = state.run;
+  window.NoevraProviders?.selectModel();
+  if (!state.model) return openModelSettings();
   try {
     await busy(button, "Continuing", () =>
-      post(`/api/v1/research/${encodeURIComponent(job.job_id)}/resume`, connection(job.provider, job.model)),
+      post(`/api/v1/research/${encodeURIComponent(job.job_id)}/resume`, connection()),
     );
     await openJob(job.job_id);
     loadJobs();

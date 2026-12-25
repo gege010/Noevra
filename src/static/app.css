@@ -322,6 +322,7 @@ main { overflow-x: clip; }
 .edits ins { color: var(--ink); text-decoration: none; }
 .edits small { color: var(--muted); font-weight: 600; }
 .run-failure { margin-top: 1rem; padding: 1.35rem 1.5rem; border-radius: 20px; background: var(--surface); }
+.run-failure .source-link { color: var(--accent); }
 .run-failure-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1rem; }
 .found h3 { margin: 0.9rem 0 0.15rem; color: var(--muted); font-size: 0.875rem; font-weight: 600; }
 .left-out[open] { max-height: 26rem; overflow-y: auto; }
@@ -679,6 +680,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.42); }
   .evidence-map .lane-name { font-size: 26px; }
   .evidence-map .station text { font-size: 22px; }
   .topbar { gap: 0.9rem; }
+  /* The count sits on the corner of its link, or it pushes the settings button off a phone. */
+  [data-nav="library"] { position: relative; }
+  #libraryCount:not(:empty) { position: absolute; top: -0.15rem; right: -0.95rem; padding: 0 0.35rem; font-size: 0.75rem; line-height: 1.4; }
   .topbar-actions .icon-button { width: 2.5rem; }
   .report-bar { position: static; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .palette { margin-top: 1rem; }

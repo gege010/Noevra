@@ -104,6 +104,8 @@
     $("composerModel").textContent = state.model
       ? shortModel(state.model)
       : "Choose model";
+    // A stopped investigation says who would go on with it.
+    $("resumeModel").textContent = state.model ? shortModel(state.model) : "the model you choose";
   }
   function selectProvider(provider) {
     if (!state.providers[provider]) return;
