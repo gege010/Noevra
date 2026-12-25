@@ -146,7 +146,7 @@ class Mentions(BaseModel):
 
 MENTION_SYSTEM = """You read web pages that report research, to find the studies they retell so that the original papers can be opened.
 
-Name a study only when the page reports its findings and they bear on the question. Give its title as the page has it, or else what it studied and its design in the words a paper's title would use, always in English. In "keywords" list 3 to 6 short terms, the most particular first: the treatment or cause, then the outcome, then the population. Give "journal" and "year" of publication when the page states them. "only_subject" is true when the page exists to report this one study, as a news item does, and false for guidance, overviews and pages that cover several. Leave out pages that report no particular study."""
+Name a study only when the page reports its findings and they bear on the question. Give its title as the page has it, or else what it studied and its design in the words a paper's title would use, always in English. In "keywords" list 3 to 6 short terms, the most particular first: the treatment or cause, then the outcome, then the population. Give "journal" and "year" of publication when the page states them. "only_subject" is true when the page exists to report this one study, as a news item does, and false for guidance, overviews and pages that cover several. When several pages report the same study, give one entry for each page. Leave out pages that report no particular study."""
 
 
 async def trace_originals(state: dict, added: list[dict], sources: list[dict]) -> list[dict]:
@@ -187,12 +187,12 @@ async def trace_originals(state: dict, added: list[dict], sources: list[dict]) -
 Pages:
 {json.dumps(rows, ensure_ascii=False)}
 
-Name at most 5 studies, the most important first. Return only this JSON:
+Give at most 8 entries, the most important first. Return only this JSON:
 {{"studies": [{{"page": 1, "title": "title or description of the study", "keywords": ["term", "term"], "journal": "", "year": "", "only_subject": true}}]}}""",
             Mentions,
             max_tokens=1200,
         )
-        mentions = [row for row in answer.studies if 0 < row.page <= len(pages)][:5]
+        mentions = [row for row in answer.studies if 0 < row.page <= len(pages)][:8]
     except ResearchError:
         raise
     except Exception as exc:
