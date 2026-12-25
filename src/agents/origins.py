@@ -43,6 +43,17 @@ MENTIONS_STUDY = re.compile(
     r"studi|penelitian|peneliti|jurnal|uji klinis|meta-analisis)\b",
     re.IGNORECASE,
 )
+# A cohort called by its name, such as the Framingham Heart Study.
+COHORT = re.compile(
+    r"\b((?:[A-Z][\w'’-]+\s+){1,6}?(?:Study|Cohort|Biobank|Trial))\b(?!\s+(?:Group|Investigators))"
+)
+# Words that describe any study, and projects that estimate instead of following people.
+NAMELESS = terms(
+    "a an the this that our in of from for and we both each one another present current new first "
+    "study cohort trial biobank randomized randomised controlled clinical prospective retrospective "
+    "longitudinal observational case control cross sectional pilot multicenter multicentre national "
+    "population based experimental qualitative phase global burden disease"
+)
 REGISTERED = re.compile(r"\b(?:NCT\d{8}|ISRCTN\d{8}|ACTRN\d{14}|ChiCTR[\w-]{8,})\b")
 
 
@@ -75,6 +86,19 @@ def distinct_figures(text: str) -> set[str]:
     text = re.sub(r"(?<=\d)[ ,.\u00a0\u2009\u202f](?=\d{3}(?!\d))", "", text)
     found = set(re.findall(r"\d+(?:\.\d+)?", text.replace("\u00b7", ".")))
     return {n for n in found if ("." in n or len(n) > 2) and not re.fullmatch(r"(?:19|20)\d\d", n)}
+
+
+def cohorts(source: dict) -> set[frozenset[str]]:
+    """Named cohorts in a title and abstract, as the words that make the name particular."""
+    text = f"{source.get('title', '')}. {source.get('snippet') or ''}"
+    names = (terms(name.replace("-", " ")) - NAMELESS for name in COHORT.findall(text))
+    return {frozenset(name) for name in names if name}
+
+
+def people(source: dict) -> set[str]:
+    """Exact counts of a thousand or more in an abstract, which are mostly its participants."""
+    found = distinct_figures(source.get("snippet") or "")
+    return {n for n in found if "." not in n and len(n) > 3 and len(n.rstrip("0")) > 3}
 
 
 def surnames(source: dict) -> set[str]:
@@ -281,7 +305,9 @@ async def leads(seeds: list[dict], subject: set[str], query: str) -> list[dict]:
 
     def promise(doi: str) -> tuple[int, int]:
         # What several papers cite is a landmark of the field. A title on the subject helps.
-        return counts[doi] + (len(terms(titles[doi]) & subject) > len(subject) // 2), counts[doi]
+        # An index may answer with another DOI than the one asked for, of a merged record.
+        named = terms(titles.get(doi, ""))
+        return counts[doi] + (len(named & subject) > len(subject) // 2), counts[doi]
 
     wanted = [doi for doi in sorted(counts, key=promise, reverse=True) if doi not in held]
     wanted = [doi for doi in wanted if promise(doi)[0] > 1 or not titles[doi]][:40]
@@ -300,9 +326,36 @@ async def leads(seeds: list[dict], subject: set[str], query: str) -> list[dict]:
     return [work for work in mixed if has_text(work)]
 
 
+def retelling(page: dict) -> str:
+    """The study a page says it reports, when that study was not found for certain."""
+    unsure = page.get("source_type") == "web" and not page.get("original")
+    return page.get("reports", "") if unsure else ""
+
+
+def likely_same(page: dict, other: dict) -> bool:
+    """Whether a page that names no figures or authors probably retells this study.
+
+    It is never enough to replace the page by the study. It only keeps the two from being
+    counted as two studies, which errs on the side of caution.
+    """
+    told, study = retelling(page), retelling(other)
+    if not told:
+        return False
+    if other.get("source_type") == "web":
+        return bool(study) and alike(told, study) >= 0.5
+    named = terms(other.get("title", ""))
+    year, written = str(other.get("published_date", ""))[:4], dated(page)[:4]
+    return (
+        len(named) >= 4
+        and len(named & terms(told)) >= 0.7 * len(named)
+        and is_review(other) == bool(REVIEW.search(told))
+        and not (year and written and year > written)
+    )
+
+
 def relate(sources: list[dict]) -> None:
     """Mark on each source the others that rest on the same data."""
-    registered = {}
+    registered, followed = {}, {s["source_id"]: cohorts(s) for s in sources}
     for source in sources:
         source["shares"] = []
         found = set(REGISTERED.findall(everything(source)))
@@ -323,6 +376,16 @@ def relate(sources: list[dict]) -> None:
             if other.get("original") == a:
                 link(other, one, "retells", "retold")
                 continue
+            if one.get("original") and one["original"] == other.get("original"):
+                link(one, other, "sibling", "sibling")
+                continue
+            if likely_same(one, other) or likely_same(other, one):
+                pages = retelling(one) and retelling(other)
+                first, back = (
+                    ("likely", "likely_retold") if retelling(one) else ("likely_retold", "likely")
+                )
+                link(one, other, *(("likely_sibling",) * 2 if pages else (first, back)))
+                continue
             if "web" in (one.get("source_type"), other.get("source_type")):
                 continue
             reviews = is_review(one), is_review(other)
@@ -332,6 +395,11 @@ def relate(sources: list[dict]) -> None:
                 link(one, other, "version", "version")
             elif not any(reviews) and registered[a] & registered[b]:
                 link(one, other, "trial", "trial")
+            elif not any(reviews) and (
+                (len(followed[a]) == 1 and followed[a] == followed[b])
+                or (people(one) & people(other) and surnames(one) & surnames(other))
+            ):
+                link(one, other, "cohort", "cohort")
             elif all(reviews):
                 both, fewer = cites[a] & cites[b], min(len(cites[a]), len(cites[b]))
                 if len(both) >= 5 and len(both) >= 0.25 * fewer:

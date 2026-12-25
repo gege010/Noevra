@@ -153,14 +153,40 @@ async def test_works_cited_by_several_papers_and_later_work_come_first(monkeypat
 
     async def by_doi(dois):
         asked.extend(dois)
-        return [dict(doi=doi, title=doi, snippet="Text.") for doi in dois]
+        merged = dict(doi="10.1/another", title="another", snippet="Text.")
+        return [dict(doi=doi, title=doi, snippet="Text.") for doi in dois] + [merged]
 
     later = dict(doi="10.1/new", title="new", snippet="Text.")
     monkeypatch.setattr(origins, "works_by_doi", by_doi)
     monkeypatch.setattr(origins, "works_citing", AsyncMock(return_value=[later]))
     found = await leads(seeds, {"vitamin", "fall"}, "vitamin falls")
-    assert [work["doi"] for work in found] == ["10.1/new", "10.1/both", "10.1/on"]
+    assert [work["doi"] for work in found] == [
+        "10.1/new",
+        "10.1/both",
+        "10.1/on",
+        "10.1/another",
+    ], "an index may answer with the DOI of a merged record"
     assert "10.1/off" not in asked
+
+
+@pytest.mark.asyncio
+async def test_a_failed_extra_search_is_named_and_the_run_goes_on(monkeypatch):
+    rows = [paper_row(n) for n in range(12)]
+    monkeypatch.setattr(researcher, "crossref_search", AsyncMock(return_value=rows))
+    monkeypatch.setattr(researcher, "leads", AsyncMock(side_effect=KeyError("x")))
+    monkeypatch.setattr(researcher, "open_full_texts", AsyncMock(return_value={}))
+    monkeypatch.setattr(origins, "crossref_notices", AsyncMock(return_value={}))
+    plan = {"vectors": [dict(lane="primary", search_query="falls", target_engine="crossref")]}
+    kept = {"keep": [1, 2], "left": {"off_topic": [3]}}
+    with patch("src.agents.researcher.create_llm", return_value=model(kept)):
+        result = await researcher.researcher_node(default_state("q", "j", plan=plan))
+    log = result["step_logs"][-1]
+    assert len(result["sources"]) == 2 and "Reference lists could not be searched" in log["detail"]
+    assert log["left_out"][0]["why"] == "off_topic" and len(log["left_out"]) == 10
+
+
+def paper_row(n):
+    return dict(title=f"Falls paper {n}", snippet="Falls fell.", url=f"u{n}", doi=f"10.1/{n}")
 
 
 def test_papers_on_the_same_data_count_once():
@@ -178,6 +204,39 @@ def test_papers_on_the_same_data_count_once():
     assert independent({"S-01", "S-02"}, sources) == 1
     assert independent({"S-01", "S-02", "S-03", "S-04", "S-05"}, sources) == 3
     assert independent({"S-05", "S-09"}, sources) == 2
+
+
+def test_shared_people_and_vague_pages_are_noticed_and_only_lower_the_count():
+    def paper(n, title, snippet="", **more):
+        return dict(source_id=n, title=title, snippet=snippet, source_type="pubmed", **more)
+
+    def linked(*rows):
+        relate(list(rows))
+        return [row["how"] for row in rows[0]["shares"]], independent(
+            {row["source_id"] for row in rows}, list(rows)
+        )
+
+    heart = "Results from the Framingham Heart Study."
+    assert linked(paper("A", "Salt and stroke", heart), paper("B", "Sleep and falls", heart)) == (
+        ["cohort"],
+        1,
+    )
+    plain = "This Cohort Study and the Global Burden of Disease Study differ."
+    assert linked(paper("A", "Salt", plain), paper("B", "Sleep", plain)) == ([], 2)
+    count, ana = "We followed 12,734 adults.", {"authors": ["Ana Li"]}
+    assert linked(paper("A", "Salt", count, **ana), paper("B", "Sleep", count, **ana))[1] == 1
+    assert linked(paper("A", "Salt", count, **ana), paper("B", "Sleep", count))[1] == 2
+
+    def told(n, study, **more):
+        return dict(source_id=n, title="News", source_type="web", passage="", reports=study, **more)
+
+    study = paper("S", "Calcium, vitamin D and fractures and falls: a meta-analysis")
+    vague = "Meta-analysis of calcium, vitamin D and risk of fractures and falls in adults"
+    assert linked(told("A", vague), study) == (["likely"], 1)
+    assert linked(told("A", "A trial of calcium, vitamin D, fractures and falls"), study)[1] == 2
+    assert linked(told("A", vague), told("B", vague)) == (["likely_sibling"], 1)
+    both = {"original": "S"}
+    assert linked(told("A", "x", **both), told("B", "y", **both)) == (["sibling"], 1)
 
 
 def test_a_retelling_is_not_quoted_beside_its_study():

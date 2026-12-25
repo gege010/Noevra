@@ -149,6 +149,38 @@ def article_text(xml: str) -> str:
     return re.sub(r"\s+([.,;:)\]])", r"\1", text)
 
 
+def untitled(title: str) -> bool:
+    """Whether a title is missing, or is an address, a file name or a program's own label."""
+    title = title.strip()
+    return len(title) < 9 or bool(
+        re.search(r"^(?:https?:|www\.)|microsoft word|untitled|[■●]", title, re.I)
+        or re.search(r"\.(?:docx?|tex|indd|pdf|pptx?|xlsx?|aspx?|html?)\b", title, re.I)
+        # A single word or a date names nothing.
+        or len(re.findall(r"[^\W\d_]{2,}", title)) < 2
+    )
+
+
+def headline(page) -> str:
+    """The largest type on a first page, which is where a document states its title."""
+    runs: list[tuple[float, str]] = []
+
+    def visit(text, _cm, matrix, _font, size) -> None:
+        if text.strip():
+            scale = abs(matrix[3]) or abs(matrix[1]) or 1
+            runs.append((round(size * scale, 1), " ".join(text.split())))
+
+    try:
+        page.extract_text(visitor_text=visit)
+    except Exception:
+        return ""
+    # A lone initial or a figure set in large type is decoration.
+    for size in sorted({size for size, _ in runs}, reverse=True)[:3]:
+        found = " ".join(text for each, text in runs if each == size)
+        if 15 <= len(found) <= 250 and len(re.findall(r"[^\W\d_]{2,}", found)) >= 3:
+            return found
+    return ""
+
+
 def pdf_document(body: bytes) -> dict | None:
     """Text and stated details of a PDF, or None when it cannot be opened."""
     from pypdf import PdfReader
@@ -167,7 +199,8 @@ def pdf_document(body: bytes) -> dict | None:
         return {
             "text": pdf_text(pages),
             "pages": len(reader.pages),
-            "title": str(meta.get("/Title") or ""),
+            "title": " ".join(str(meta.get("/Title") or "").split()),
+            "headline": headline(reader.pages[0]) if reader.pages else "",
             "authors": [
                 name.strip()
                 for name in re.split(r";|,| and ", str(meta.get("/Author") or ""))
@@ -204,8 +237,11 @@ def paper_body(text: str) -> str:
     return text[: cut.start()].strip() if cut and cut.start() > 0.5 * len(text) else text
 
 
-async def read_page(url: str) -> str:
-    """Readable text of a public page or PDF, or an empty string when it cannot be read."""
+async def read_page(url: str, details: dict | None = None) -> str:
+    """Readable text of a public page or PDF, or an empty string when it cannot be read.
+
+    The title the document gives itself is put in `details`, when that is passed.
+    """
     try:
         async with httpx.AsyncClient(
             headers={"User-Agent": "Mozilla/5.0 (compatible; Noevra/1.0; research reader)"},
@@ -237,6 +273,9 @@ async def read_page(url: str) -> str:
                         if len(body) > MAX_PDF_BYTES:
                             return ""
                         found = await asyncio.to_thread(pdf_document, bytes(body))
+                        if found and details is not None:
+                            stated = found["title"]
+                            details["title"] = found["headline"] if untitled(stated) else stated
                         return paper_body(found["text"]) if found else ""
                     html = bytes(body).decode(response.encoding or "utf-8", "replace")
                     return await asyncio.to_thread(page_text, html)

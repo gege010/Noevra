@@ -6,7 +6,7 @@ import pytest
 from fastapi.testclient import TestClient
 from fpdf import FPDF
 
-from src.agents.reading import paper_body, pdf_document, pdf_text
+from src.agents.reading import paper_body, pdf_document, pdf_text, untitled
 from src.main import app
 from src.services import document_service
 from tests.unit.test_research_loop import PLAN, paper, run_graph
@@ -36,6 +36,16 @@ def test_text_of_a_pdf_reads_as_running_prose():
     assert SENTENCE.strip() in found["text"] and found["pages"] == 1
     assert found["title"] == "Walking and sleep in older adults"
     assert pdf_document(b"%PDF-1.7 broken") is None
+    file = FPDF()
+    file.add_page()
+    for size, line in ((9, "Volume 12"), (22, "Green streets and"), (22, "heart health")):
+        file.set_font("Helvetica", size=size)
+        file.cell(0, 12, line, new_x="LMARGIN", new_y="NEXT")
+    file.set_font("Helvetica", size=11)
+    file.multi_cell(0, 6, SENTENCE * 4)
+    assert pdf_document(bytes(file.output()))["headline"] == "Green streets and heart health"
+    assert untitled("https://a.org/x.pdf") and untitled("Microsoft Word - final.docx")
+    assert untitled("9 APRIL 2026") and not untitled("Calcium and fracture risk")
     pages = [
         f"Journal of Sleep\nOpening {n}.\nThe improve-\nment was {n}0 large.\n{n}"
         for n in range(1, 5)

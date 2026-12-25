@@ -55,6 +55,7 @@ async def test_progress_is_saved_and_only_finished_jobs_can_be_deleted():
         assert not await repo.delete("job")
         await repo.update_error("job", "First reason")
         await repo.update_error("job", "Later reason")
+        assert not await repo.can_resume("job") and not await repo.reopen("job", "p", "m")
         job = await repo.get("job")
         assert job.error == "First reason" and job.completed_at
         assert await repo.delete("job") and await repo.get("job") is None

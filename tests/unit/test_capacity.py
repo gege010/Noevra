@@ -86,9 +86,18 @@ def test_one_source_is_a_thin_answer():
 async def test_a_capable_model_chooses_what_to_read_and_a_failure_keeps_the_ranking():
     found = [({}, paper(str(n), "Text.")) for n in range(1, 6)]
     state = default_state("q", "j", provider="codex", model="m")
-    model = SimpleNamespace(ainvoke=AsyncMock(return_value=reply({"keep": [4, 99, 2, 4]})))
+    model = SimpleNamespace(
+        ainvoke=AsyncMock(
+            return_value=reply(
+                {"keep": [4, 99, 2, 4], "left": {"weaker": [1, "x"], "rude": [3], "repeats": 5}}
+            )
+        )
+    )
+    left = []
     with patch("src.agents.researcher.create_llm", return_value=model):
-        assert [row["title"] for _, row in await choose(state, found, 3)] == ["4", "2"]
+        assert [row["title"] for _, row in await choose(state, found, 3, left=left)] == ["4", "2"]
+    # Only known reasons are shown, and a paper without one says so by staying empty.
+    assert [(row["title"], row["why"]) for row in left] == [("1", "weaker"), ("3", ""), ("5", "")]
     with patch("src.agents.researcher.create_llm", side_effect=RuntimeError):
         assert await choose(state, found, 3) == found[:3]
 

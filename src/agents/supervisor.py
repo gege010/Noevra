@@ -24,6 +24,19 @@ def after_review(state: AgentState) -> str:
     return {"researching": "researcher", "writing": "writer"}.get(state.get("status", ""), END)
 
 
+NEXT = {
+    "researching": "researcher",
+    "verifying": "verifier",
+    "writing": "writer",
+    "reviewing": "reviewer",
+}
+
+
+def first_step(state: AgentState) -> str:
+    """A new run is planned first. A resumed one goes on after its last finished step."""
+    return NEXT.get(state.get("status", ""), "planner")
+
+
 def build_supervisor_graph():
     graph = StateGraph(AgentState)
     graph.add_node("planner", planner_node)
@@ -31,7 +44,7 @@ def build_supervisor_graph():
     graph.add_node("verifier", verifier_node)
     graph.add_node("writer", writer_node)
     graph.add_node("reviewer", reviewer_node)
-    graph.set_entry_point("planner")
+    graph.set_conditional_entry_point(first_step, ["planner", *NEXT.values()])
     graph.add_edge("planner", "researcher")
     graph.add_edge("researcher", "verifier")
     graph.add_conditional_edges("verifier", after_checking, ["researcher", "writer"])

@@ -322,7 +322,11 @@ main { overflow-x: clip; }
 .edits ins { color: var(--ink); text-decoration: none; }
 .edits small { color: var(--muted); font-weight: 600; }
 .run-failure { margin-top: 1rem; padding: 1.35rem 1.5rem; border-radius: 20px; background: var(--surface); }
-.run-failure .primary-button { margin-top: 1rem; }
+.run-failure-actions { display: flex; flex-wrap: wrap; gap: 0.6rem; margin-top: 1rem; }
+.found h3 { margin: 0.9rem 0 0.15rem; color: var(--muted); font-size: 0.875rem; font-weight: 600; }
+.left-out[open] { max-height: 26rem; overflow-y: auto; }
+.left-out li a { min-width: 0; overflow-wrap: anywhere; color: var(--ink); text-decoration: none; }
+.left-out li a:hover { color: var(--accent); text-decoration: underline; }
 .run-log { list-style: none; margin-top: 2rem; }
 #activityLog .leg:last-child { animation: arrive 0.5s var(--glide); }
 .leg { position: relative; padding: 0 0 1.6rem 1.75rem; }

@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import create_async_engine, async_sessionmaker
 
 from src.agents.researcher import researcher_node
 from src.agents.state import default_state
+from src.agents.supervisor import first_step
 from src.db.database import Base
 from src.repositories.job_repository import JobRepository
 from src.services.job_runtime import JobRuntime
@@ -159,3 +160,45 @@ async def test_a_finished_draft_outlives_the_time_limit(draft):
     assert saved["report_markdown"] == draft
     assert "last complete draft" in saved["step_logs_json"][-1]["detail"]
     assert "excerpts" not in saved["sources_json"][0], "whole papers are not stored"
+
+
+@pytest.mark.asyncio
+async def test_a_stopped_run_goes_on_after_its_last_finished_step_without_saved_keys():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    began = []
+
+    def graph(crash):
+        async def steps(state, config):
+            began.append((first_step(state), state["api_key"], state["sources"]))
+            if crash:
+                yield {"planner": dict(status="researching", step_logs=[{"node": "planner"}])}
+                yield {"researcher": dict(status="verifying", sources=[{"title": "A"}])}
+                raise RuntimeError("the computer was switched off")
+            yield {"reviewer": dict(status="done", draft="# T")}
+
+        return patch(
+            "src.agents.supervisor.get_supervisor_graph",
+            return_value=SimpleNamespace(astream=steps),
+        )
+
+    async with async_sessionmaker(engine, expire_on_commit=False)() as db:
+        service, repo = ResearchService(db), JobRepository(db)
+        await repo.create("job", "A scientific question")
+        with graph(crash=True):
+            await service.run_research("job", api_key="secret-1", base_url="http://secret-2")
+        saved = await repo.checkpoint("job")
+        assert saved["status"] == "verifying" and "secret" not in str(saved)
+        assert await service.can_resume("job")
+        assert await service.reopen("job", "groq", "other")
+        assert not await service.reopen("job", "groq", "other"), "two requests start one run"
+        job = await repo.get("job")
+        assert (job.status, job.error, job.model) == ("queued", None, "other") and job.resumed_at
+        with graph(crash=False):
+            await service.run_research("job", api_key="new", resume=True)
+        assert began == [("planner", "secret-1", []), ("verifier", "new", [{"title": "A"}])]
+        job = await repo.get("job")
+        assert job.status == "done" and job.report_markdown == "# T"
+        assert await repo.checkpoint("job") is None and job.step_logs_json
+    await engine.dispose()
