@@ -98,6 +98,20 @@ class Readings(BaseModel):
     readings: list[Reading] = Field(min_length=1)
 
 
+SUBJECT_SYSTEM = """A sentence that opened a paragraph is being removed. Say whether the sentence after it can still be understood alone.
+
+If the reader could no longer tell which treatment, group, place or thing "after" is about, rewrite "after" so that it names it, taking the name from "removed" and changing nothing else. Take over no judgement or finding from "removed". If "after" is clear alone, give an empty string. Keep its language."""
+
+
+class Named(BaseModel):
+    n: int
+    after: str = ""
+
+
+class Subjects(BaseModel):
+    rows: list[Named]
+
+
 @dataclass
 class Headings:
     """The section names the report always uses. They assert nothing themselves."""
@@ -314,6 +328,70 @@ Return only this JSON, with one entry per sentence:
     return result
 
 
+def left_without_opening(units: list[Unit], changes: dict[int, str]) -> list[int]:
+    """Untouched sentences whose paragraph lost the sentence that opened it."""
+    return [
+        index
+        for index in range(1, len(units))
+        if index not in changes
+        and changes.get(index - 1) == ""
+        and units[index].kind == units[index - 1].kind == "sentence"
+        and units[index].line == units[index - 1].line
+        and (index == 1 or units[index - 2].line != units[index].line)
+        and not POINTING.match(units[index].text)
+        and terms(units[index - 1].text) - terms(units[index].text)
+    ]
+
+
+async def name_subjects(
+    state: dict, units: list[Unit], changes: dict[int, str], sources: list[dict], ledger: list[dict]
+) -> dict[int, str]:
+    """Those sentences with their subject named, where the sources state them that way too."""
+    left = left_without_opening(units, changes)
+    if not left:
+        return {}
+    rows = [
+        {
+            "n": n,
+            "removed": MARKERS.sub("", units[index - 1].text),
+            "after": MARKERS.sub("", units[index].text),
+        }
+        for n, index in enumerate(left, 1)
+    ]
+
+    def prompt(level: int) -> str:
+        return f"""{json.dumps(rows, ensure_ascii=False)}
+
+Return only this JSON, with one entry per row:
+{{"rows": [{{"n": 1, "after": ""}}]}}"""
+
+    try:
+        reply = await ask_json(
+            create_llm, state, SUBJECT_SYSTEM + UNTRUSTED_DATA, prompt, Subjects, max_tokens=1500
+        )
+        named: dict[int, str] = {}
+        for row in reply.rows:
+            if 0 < row.n <= len(left) and row.after.strip():
+                index = left[row.n - 1]
+                text = usable_correction(units[index], row.after, sources, ledger)
+                # Nothing it said may go missing on the way.
+                if text and figures(text) >= figures(units[index].text):
+                    named[index] = text
+        if not named:
+            return {}
+        order = list(named)
+        check = [Unit(named[i], "sentence", units[i].line, units[i].sources) for i in order]
+        verdicts = await read_units(state, check, sources, ledger)
+    except Exception as exc:
+        logger.error("subject_not_named", error_type=type(exc).__name__)
+        return {}
+    return {
+        index: named[index]
+        for position, index in enumerate(order)
+        if position in verdicts and verdicts[position].verdict == "stated"
+    }
+
+
 def with_markers(text: str, numbers: set[int]) -> str:
     """A sentence with its markers inside the closing full stop."""
     markers = "".join(f"[{n}]" for n in sorted(numbers))
@@ -498,6 +576,9 @@ async def proofread(
             # What it points at is gone, so its reader could not tell what it says.
             changes[index] = ""
             moved.pop(index, None)
+    for index, text in (await name_subjects(state, units, changes, sources, ledger)).items():
+        changes[index] = text
+        moved.pop(index, None)
     record["recited"] = len(moved)
     changes |= moved
     hollow = re.search(r"(?m)^## .*\n\s*(?=## |\Z)", draft)
