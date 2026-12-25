@@ -20,7 +20,7 @@ from src.agents.calls import ask_json, notify
 from src.agents.capacity import capacity
 from src.agents.evidence import UNTRUSTED_DATA, dated, corpus_passages
 from src.agents.llm_factory import create_llm
-from src.agents.reading import excerpt, terms
+from src.agents.reading import excerpt, portions, terms
 from src.agents.references import cited_numbers
 
 logger = structlog.get_logger()
@@ -230,12 +230,18 @@ def source_text(source: dict, ledger: list[dict], wanted: set[str], limit: int) 
         if entry.get("source_id") == source.get("source_id") and entry.get("passage")
     ]
     texts, room = [], limit
-    for text in [*passages, *(source.get("details") or []), *corpus_passages(source)]:
+    for text in [*passages, *(source.get("details") or [])]:
         if room < 200 or any(text in known for known in texts):
             continue
         texts.append(excerpt(text, wanted, room))
         room -= len(texts[-1])
-    return texts
+    rest = [text for text in corpus_passages(source) if not any(text in known for known in texts)]
+    if room < 200 or not rest:
+        return texts
+    if sum(map(len, rest)) <= room:
+        return texts + rest
+    # What answers may stand at the end of a long text, so take the parts that fit best.
+    return texts + (portions(" ".join(rest), wanted, room) or [excerpt(rest[0], wanted, room)])
 
 
 async def read_units(
