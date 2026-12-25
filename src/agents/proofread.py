@@ -28,6 +28,7 @@ logger = structlog.get_logger()
 AT_A_TIME = 3
 MARKERS = re.compile(r"\s*\[\d{1,3}\](?!\()")
 FIGURE = re.compile(r"\d+(?:[.,]\d+)*")
+YEAR = re.compile(r"\b(?:19|20)\d\d\b")
 LEAD = re.compile(r"^\s*(?:(?:[-*+]|\d{1,2}[.)])\s+|>\s*)?")
 # A full stop after these does not end a sentence.
 SHORT = re.compile(r"(?:\b(?:et al|vs|e\.g|i\.e|cf|ca|approx|Dr|Prof|No|Fig|dkk|dll)|\b[A-Z])\.$")
@@ -426,6 +427,9 @@ def usable_correction(unit: Unit, text: str, sources: list[dict], ledger: list[d
         )
     )
     if not text or unmatched(text, known) or len(text) > len(before) * 1.2 + 20:
+        return ""
+    if set(YEAR.findall(before)) - set(YEAR.findall(text)) and figures(text):
+        # A figure that lost its date reads as today's.
         return ""
     if unit.kind == "row":
         # Cells keep their own markers, so a reworded row cannot be trusted to.

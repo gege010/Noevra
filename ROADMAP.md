@@ -23,6 +23,8 @@ Known limits: the model decides whether a passage or sentence holds up, so resul
 - **Check another round at deep depth.** Two live runs with capable models had enough after one round of search, so the return to search is still only tested with a fake model.
 - **Measure research quality.** A fixed set of questions with known answers: contradictory studies, outdated facts, invented citations, instructions hidden in pages, too little evidence.
 - **Notice shared origins.** Two papers on the same dataset, or a preprint and its article, should not count as two independent stations.
+- **Compare with other research tools.** The same questions, side by side, read against their sources. No such comparison has been run.
+- **Name PDFs by their title.** A PDF from the web whose search result has no title is listed under its address.
 - **Resume after a restart.** An interrupted investigation is marked and must be run again.
 
 ## Later

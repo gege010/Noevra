@@ -12,6 +12,7 @@ from src.agents.contracts import ReviewOutput
 from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.llm_factory import create_llm
 from src.agents.references import cited_numbers
+from src.agents.writer import without_references
 from src.agents.state import AgentState
 from src.agents.writer import ledger_view, left_out, studies_view
 from src.config import get_settings
@@ -109,7 +110,7 @@ Titles of the cited sources:
 {studies_view(state.get("sources", []), cited) if room.wide else ""}
 
 Draft:
-{draft[: room.draft_text[level]]}
+{without_references(draft)[: room.draft_text[level]]}
 
 Return only this JSON:
 {{

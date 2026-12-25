@@ -176,6 +176,13 @@ async def test_a_sentence_keeps_its_subject_when_its_opening_goes(verdict):
     assert "12.4 minutes more sleep [1]." in text
 
 
+def test_a_correction_may_not_strip_the_date_from_a_figure():
+    unit = Unit("Prices rose 12.4 percent in July 2026 after the change [1].", "sentence", 0, {1})
+    assert not usable_correction(unit, "Prices rose 12.4 percent.", SOURCES, [])
+    assert usable_correction(unit, "Prices rose 12.4 percent in July 2026.", SOURCES, [])
+    assert usable_correction(unit, "Prices rose after the change.", SOURCES, [])
+
+
 def test_the_end_of_a_long_source_is_shown_when_it_is_what_matters():
     filler = "The rule sets out the duties of providers of systems in general terms. " * 200
     end = "Systems used by public authorities must comply by 2 August 2030."
