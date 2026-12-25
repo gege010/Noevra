@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from io import BytesIO
 import ipaddress
+import logging
+import math
 import re
 import socket
+from collections import Counter
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
@@ -15,6 +19,9 @@ import structlog
 logger = structlog.get_logger()
 
 MAX_BYTES = 3_000_000
+# Reports and papers are often published only as PDF, and those are larger.
+MAX_PDF_BYTES = 25_000_000
+MAX_PDF_PAGES = 400
 STOPWORDS = frozenset(
     "of in on to by an is as at or if vs we it "
     "about above after again against among and are because been before being between both but can "
@@ -70,12 +77,16 @@ def portions(text: str, wanted: set[str], limit: int) -> list[str]:
         blocks[-1].append(row)
         size += len(row) + 1
     joined = [" ".join(block) for block in blocks]
+    # A word that stands in every part of a long text says little about where to look.
+    held = [terms(block) & wanted for block in joined]
+    spread = Counter(term for found in held for term in found)
+    weight = {term: math.log(1 + len(joined) / count) for term, count in spread.items()}
 
     def value(index: int) -> float:
         block = joined[index]
         # Results carry figures; how a study was done stands early in the paper.
         figures = min(len(re.findall(r"\d", block)) / 40, 3)
-        return len(terms(block) & wanted) + figures + (index < 3)
+        return sum(weight[term] for term in held[index]) + figures + (index < 3)
 
     chosen, room = set(), limit
     for index in sorted(range(len(joined)), key=value, reverse=True):
@@ -138,8 +149,63 @@ def article_text(xml: str) -> str:
     return re.sub(r"\s+([.,;:)\]])", r"\1", text)
 
 
+def pdf_document(body: bytes) -> dict | None:
+    """Text and stated details of a PDF, or None when it cannot be opened."""
+    from pypdf import PdfReader
+
+    # Slightly malformed files are common and still readable, so their warnings are noise.
+    logging.getLogger("pypdf").setLevel(logging.ERROR)
+    try:
+        reader = PdfReader(BytesIO(body))
+        pages = []
+        for page in reader.pages[:MAX_PDF_PAGES]:
+            try:
+                pages.append(page.extract_text() or "")
+            except Exception:
+                pages.append("")
+        meta = reader.metadata or {}
+        return {
+            "text": pdf_text(pages),
+            "pages": len(reader.pages),
+            "title": str(meta.get("/Title") or ""),
+            "authors": [
+                name.strip()
+                for name in re.split(r";|,| and ", str(meta.get("/Author") or ""))
+                if " " in name.strip()
+            ][:5],
+        }
+    except Exception as exc:
+        logger.info("pdf_not_read", error_type=type(exc).__name__)
+        return None
+
+
+def pdf_text(pages: list[str]) -> str:
+    """Running text: words split at line ends are joined, repeated page headers dropped."""
+    rows = [[line.strip() for line in page.splitlines() if line.strip()] for page in pages]
+    edges = Counter(line for page in rows for line in {*page[:2], *page[-2:]})
+    repeated = {line for line, count in edges.items() if count > 2 and count * 3 > len(rows)}
+    lines = [
+        line
+        for page in rows
+        for line in page
+        if line not in repeated and not re.fullmatch(r"[\d\s|/.-]{1,12}", line)
+    ]
+    text = re.sub(r"(?<=[a-z])[-\u00ad]\n(?=[a-z])", "", "\n".join(lines))
+    return " ".join(text.replace("\x00", "").split())
+
+
+def paper_body(text: str) -> str:
+    """The text before its reference list, which names other people's findings."""
+    cut = None
+    for cut in re.finditer(
+        r"\b(?:References|REFERENCES|Bibliography|Daftar Pustaka|DAFTAR PUSTAKA)\b", text
+    ):
+        pass
+    return text[: cut.start()].strip() if cut and cut.start() > 0.5 * len(text) else text
+
+
 async def read_page(url: str) -> str:
-    """Readable text of a public HTML page, or an empty string when it cannot be read."""
+    """Readable text of a public page or PDF, or an empty string when it cannot be read."""
     try:
         async with httpx.AsyncClient(
             headers={"User-Agent": "Mozilla/5.0 (compatible; Noevra/1.0; research reader)"},
@@ -157,13 +223,21 @@ async def read_page(url: str) -> str:
                         continue
                     if response.status_code != 200:
                         return ""
-                    if "html" not in response.headers.get("content-type", ""):
+                    kind = response.headers.get("content-type", "")
+                    pdf = "pdf" in kind or ("octet" in kind and parts.path.endswith(".pdf"))
+                    if not pdf and "html" not in kind:
                         return ""
                     body = bytearray()
                     async for chunk in response.aiter_bytes():
                         body += chunk
-                        if len(body) > MAX_BYTES:
+                        if len(body) > (MAX_PDF_BYTES if pdf else MAX_BYTES):
                             break
+                    if pdf:
+                        # Half a PDF cannot be opened, unlike half a page.
+                        if len(body) > MAX_PDF_BYTES:
+                            return ""
+                        found = await asyncio.to_thread(pdf_document, bytes(body))
+                        return paper_body(found["text"]) if found else ""
                     html = bytes(body).decode(response.encoding or "utf-8", "replace")
                     return await asyncio.to_thread(page_text, html)
     except Exception as exc:

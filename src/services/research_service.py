@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 import asyncio
+from datetime import datetime, timezone
 from functools import lru_cache
 import time
 from typing import Any
@@ -11,6 +12,7 @@ from src.agents.calls import ResearchError, notifier
 from src.agents.capacity import time_limit
 from src.agents.state import default_state
 from src.repositories.job_repository import JobRepository
+from src.services import document_service
 from src.config import get_settings
 
 logger = structlog.get_logger()
@@ -108,7 +110,47 @@ class ResearchService:
         return await self._repo.list_recent(limit=limit)
 
     async def delete_job(self, job_id: str) -> bool:
-        return await self._repo.delete(job_id)
+        """Remove an investigation, and the person's files that only it used."""
+        job = await self._repo.get(job_id)
+        own = set((job.settings_json or {}).get("documents") or []) if job else set()
+        if not await self._repo.delete(job_id):
+            return False
+        for document_id in own - await self._repo.documents_in_use():
+            document_service.forget(document_id)
+        return True
+
+    async def answer(self, job, question: str, request) -> list[dict]:
+        """Ask a finished report something, and keep the exchange with it."""
+        settings = job.settings_json or {}
+        state = default_state(
+            query=job.query,
+            job_id=job.id,
+            provider=request.provider,
+            model=request.model,
+            api_key=request.api_key,
+            auth_type=request.auth_type,
+            base_url=request.base_url,
+            depth="quick",
+            language=settings.get("language", "en"),
+        )
+        with tracing(allowed=not request.api_key):
+            from src.agents.followup import answer_question
+
+            result = await answer_question(
+                state,
+                question,
+                job.report_markdown or "",
+                job.sources_json or [],
+                job.evidence_json or [],
+                job.asked_json or [],
+            )
+        entry = {
+            "question": question,
+            **result,
+            "model": request.model,
+            "asked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        }
+        return await self._repo.save_answer(job.id, entry)
 
     async def cancel_job(self, job_id: str) -> bool:
         from src.services.job_runtime import runtime
@@ -137,6 +179,7 @@ class ResearchService:
         auth_type: str = "api_key",
         guidance: str = "",
         plan: dict | None = None,
+        documents: list[str] | None = None,
     ) -> None:
         """Run the research graph, saving and broadcasting each step as it finishes."""
         job = await self._repo.get(job_id)
@@ -188,6 +231,7 @@ class ResearchService:
                 auth_type=auth_type,
                 guidance=guidance,
                 plan=plan,
+                documents=documents,
             )
             limit = time_limit(depth, settings.research_timeout_seconds)
             state |= {"started_at": time.monotonic(), "time_limit": limit}

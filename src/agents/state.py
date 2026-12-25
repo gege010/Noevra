@@ -21,6 +21,7 @@ class AgentState(TypedDict):
     language: Literal["en", "id"]
     include_academic: bool
     include_web: bool
+    documents: list[str]  # the person's own files, by identifier
     max_iterations: int
 
     sources_limit: int
@@ -79,6 +80,7 @@ def default_state(
     auth_type: str = "api_key",
     guidance: str = "",
     plan: dict[str, Any] | None = None,
+    documents: list[str] | None = None,
 ) -> AgentState:
     """Factory for initial agent state."""
     return AgentState(
@@ -95,6 +97,7 @@ def default_state(
         language=language,  # type: ignore[arg-type]
         include_academic=include_academic,
         include_web=include_web,
+        documents=documents or [],
         max_iterations=max_iterations,
         sources_limit=sources_limit,
         unverified_claims=[],

@@ -22,6 +22,7 @@ const state = {
   ticket: 0,
   plan: null,
   deleting: null,
+  documents: [],
 };
 const DEPTHS = {
   quick: "One round of searches and a short report. About 3 to 12 minutes.",
@@ -203,7 +204,8 @@ function write(key, data) {
 function saveBrief() {
   const question = $("queryInput").value,
     plan = $("deskPlan").value;
-  write("brief", question || plan ? { question, plan } : {});
+  const documents = state.documents.filter((doc) => doc.id);
+  write("brief", question || plan || documents.length ? { question, plan, documents } : {});
 }
 function setQuestion(question, guidance = "") {
   $("queryInput").value = question;
@@ -217,6 +219,71 @@ function showFormError(message, field) {
   $("formError").hidden = !message;
   $("queryInput").toggleAttribute("aria-invalid", field === "queryInput");
   if (field) $(field).focus();
+}
+/* The model connection a request travels with. The key stays in this tab's memory. */
+function connection() {
+  const own = state.connections[state.provider] || {};
+  const local = ["ollama", "custom"].includes(state.provider);
+  return {
+    provider: state.provider,
+    model: state.model,
+    auth_type: own.auth === "oauth" ? "oauth" : "api_key",
+    api_key: own.key || null,
+    base_url: local ? own.endpoint || null : null,
+  };
+}
+
+/* The person's own documents. They are read on this computer and join the report as sources. */
+function renderDocuments() {
+  $("documentList").hidden = !state.documents.length;
+  $("documentList").innerHTML = state.documents
+    .map((doc, n) => {
+      const size = doc.pages ? plural(doc.pages, "page") : doc.words ? `${doc.words.toLocaleString()} words` : "";
+      return `<li${doc.id ? "" : ' aria-busy="true"'}><span>${esc(doc.title)}</span>${size ? `<small>${size}</small>` : ""}${doc.id ? `<button class="icon-button" type="button" data-detach="${n}" aria-label="Remove ${esc(doc.title)}">${icons("close")}</button>` : ""}</li>`;
+    })
+    .join("");
+  saveBrief();
+}
+async function addDocuments(files) {
+  showFormError("");
+  const room = 10 - state.documents.length;
+  const failed = files.length > room ? ["An investigation takes at most 10 documents."] : [];
+  await Promise.all(
+    [...files].slice(0, Math.max(0, room)).map(async (file) => {
+      const waiting = { title: file.name };
+      state.documents.push(waiting);
+      renderDocuments();
+      try {
+        const added = await request("/api/v1/documents", {
+          method: "POST",
+          headers: { "X-File-Name": encodeURIComponent(file.name), "Content-Type": "application/octet-stream" },
+          body: file,
+        });
+        const known = state.documents.some((doc) => doc.id === added.id);
+        if (known) state.documents = state.documents.filter((doc) => doc !== waiting);
+        else Object.assign(waiting, added);
+      } catch (error) {
+        state.documents = state.documents.filter((doc) => doc !== waiting);
+        failed.push(`${file.name}: ${error.message}`);
+      }
+      renderDocuments();
+    }),
+  );
+  if (failed.length) showFormError(failed.join(" "));
+}
+function detachDocument(n) {
+  const [doc] = state.documents.splice(n, 1);
+  renderDocuments();
+  $("documentInput").focus();
+  // The server keeps it when an investigation in the library still refers to it.
+  request(`/api/v1/documents/${doc.id}`, { method: "DELETE" }).catch(() => {});
+}
+async function restoreDocuments(ids) {
+  const found = await Promise.allSettled(ids.map((id) => request(`/api/v1/documents/${encodeURIComponent(id)}`)));
+  state.documents = found.filter((row) => row.status === "fulfilled").map((row) => row.value);
+  renderDocuments();
+  if (found.some((row) => row.status === "rejected"))
+    showFormError("A document of this investigation is no longer on this computer. Add it again.");
 }
 function investigation() {
   window.NoevraProviders?.selectModel();
@@ -232,22 +299,20 @@ function investigation() {
     else window.NoevraWorkspace.openSettings("connections");
     return null;
   }
-  if (!$("includeAcademic").checked && !$("includeWeb").checked) {
+  if (state.documents.some((doc) => !doc.id)) {
+    showFormError("Your documents are still being read. Try again in a moment.");
+    return null;
+  }
+  if (!$("includeAcademic").checked && !$("includeWeb").checked && !state.documents.length) {
     showFormError("Allow at least one place to look.");
     openModelSettings();
     return null;
   }
   showFormError("");
-  const connection = state.connections[state.provider] || {};
-  const local = ["ollama", "custom"].includes(state.provider);
   return {
+    ...connection(),
     query,
     guidance: $("deskPlan").value.trim(),
-    provider: state.provider,
-    model: state.model,
-    auth_type: connection.auth === "oauth" ? "oauth" : "api_key",
-    api_key: connection.key || null,
-    base_url: local ? connection.endpoint || null : null,
     depth: depth(),
     domain_focus: $("domainSelect").value,
     citation_style: $("citationSelect").value,
@@ -255,6 +320,7 @@ function investigation() {
     include_academic: $("includeAcademic").checked,
     include_web: $("includeWeb").checked,
     sources_limit: Number($("sourceLimit").value),
+    documents: state.documents.map((doc) => doc.id),
   };
 }
 async function busy(button, label, work) {
@@ -272,6 +338,8 @@ async function busy(button, label, work) {
 }
 async function start(body) {
   const job = await post("/api/v1/research", body);
+  state.documents = [];
+  renderDocuments();
   setQuestion("");
   state.plan = null;
   keepPlan();
@@ -395,6 +463,7 @@ function planFields() {
     search_query: row.querySelector("input").value.trim(),
     target_engine: row.querySelector("select").value,
     rationale: row.dataset.rationale,
+    sites: row.dataset.sites ? row.dataset.sites.split(" ") : [],
   }));
   return { questions, vectors };
 }
@@ -429,7 +498,7 @@ function searchRow(search, lane) {
         `<option value="${key}"${key === (search.target_engine || "openalex") ? " selected" : ""}>${name}</option>`,
     )
     .join("");
-  return `<div class="plan-search" data-lane="${lane}" data-title="${esc(search.title || "")}" data-rationale="${esc(search.rationale || "")}">${search.title ? `<p>${esc(search.title)}</p>` : ""}<input type="text" maxlength="300" value="${esc(search.search_query || "")}" aria-label="Search words" placeholder="Search words, in English" /><div><select aria-label="Where to search">${options}</select><button class="text-button" type="button" data-remove=".plan-search">Remove</button></div></div>`;
+  return `<div class="plan-search" data-lane="${lane}" data-title="${esc(search.title || "")}" data-rationale="${esc(search.rationale || "")}" data-sites="${esc((search.sites || []).join(" "))}">${search.title ? `<p>${esc(search.title)}</p>` : ""}<input type="text" maxlength="300" value="${esc(search.search_query || "")}" aria-label="Search words" placeholder="Search words, in English" /><div><select aria-label="Where to search">${options}</select><button class="text-button" type="button" data-remove=".plan-search">Remove</button></div></div>`;
 }
 function renderPlan() {
   const { contract, vectors } = state.plan;
@@ -650,6 +719,7 @@ function runAgain(source) {
   ])
     if (key in settings) $(id).checked = settings[key];
   window.NoevraControls?.sync();
+  restoreDocuments(settings.documents || []);
   go("#/");
   $("queryInput").focus();
 }
@@ -763,6 +833,7 @@ function bindEvents() {
       setQuestion(hit("query").dataset.query, $("deskPlan").value);
       $("queryInput").focus();
     }
+    if (hit("detach")) detachDocument(Number(hit("detach").dataset.detach));
     if (hit("remove")) {
       event.target.closest(hit("remove").dataset.remove).remove();
       savePlanEdits();
@@ -789,6 +860,18 @@ function bindEvents() {
     showFormError("");
     saveBrief();
   });
+  $("documentInput").addEventListener("change", () => {
+    addDocuments([...$("documentInput").files]);
+    $("documentInput").value = "";
+  });
+  const composer = document.querySelector("#researchForm .composer");
+  for (const type of ["dragover", "dragleave", "drop"])
+    composer.addEventListener(type, (event) => {
+      if (!event.dataTransfer?.types.includes("Files")) return;
+      event.preventDefault();
+      composer.classList.toggle("receiving", type === "dragover");
+      if (type === "drop") addDocuments([...event.dataTransfer.files]);
+    });
   $("depthField").addEventListener("change", () => setDepth(depth()));
   $("draftPlanBtn").addEventListener("click", draftPlan);
   $("planForm").addEventListener("submit", startPlan);
@@ -832,6 +915,8 @@ async function init() {
   window.NoevraProviders.init();
   if (!(await window.NoevraProviders.unlock())) return;
   const draft = read("brief");
+  state.documents = draft.documents || [];
+  renderDocuments();
   setQuestion(draft.question || "", draft.plan || "");
   await loadWorkspace();
   await window.NoevraProviders.handleCallback();

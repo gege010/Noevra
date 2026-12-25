@@ -9,6 +9,8 @@ Noevra is a local agentic researcher. Ask a question and its agents plan the sea
 - **See what holds up.** Each claim is marked supported, contested, unverified or out of date.
 - **Check the passage.** Quotes are matched against the source text, then judged by a separate reading.
 - **Steer the work.** Review and edit the plan before any search runs.
+- **Bring your own documents.** Add PDF, text or Markdown files and they are read beside what the search finds.
+- **Ask further.** Question a finished report. The answer comes from its sources and every sentence is checked against them.
 - **Keep it.** Investigations stay in a searchable library on your computer, with export to PDF, Markdown and BibTeX.
 
 ## Quick start
@@ -29,7 +31,8 @@ Open **http://127.0.0.1:8000**. The first launch downloads dependencies into a p
 2. Type a question and choose a depth. Quick takes about 3 to 12 minutes, standard 5 to 15, deep 8 to 30. Stronger models read more and take longer.
 3. Choose **Start research**, or **Review the plan first** to edit the sub-questions and searches.
 4. Read the report. Choose a citation to see its passage, or open **Evidence** to see how the claims and sources connect.
-5. Find it again in **Library**. **Export** offers PDF, Markdown and BibTeX.
+5. Ask about anything the report left out in **Ask about this report**, below the text.
+6. Find it again in **Library**. **Export** offers PDF, Markdown and BibTeX.
 
 The workspace starts without credentials. Running research requires a model connection and network access for source retrieval. Model and search providers may charge for requests. Even with local inference, enabled source searches reach external services. Check the original sources before relying on a finding.
 
@@ -41,6 +44,7 @@ The workspace starts without credentials. Running research requires a model conn
 | Connect a hosted model | Choose Groq, OpenAI, Anthropic, Gemini, DeepSeek, or OpenRouter in **Settings > Connections**. The model picker uses the provider's catalog. |
 | Configure server-side credentials | Copy [.env.example](.env.example) to `.env`, fill the settings you need, and restart. Credentials entered through the browser last only for the current tab session. |
 | Get fuller searches | OpenAlex often refuses searches without a key. Request a free one at [openalex.org](https://openalex.org), set `OPENALEX_API_KEY` in `.env`, and restart. |
+| Research rules, prices and events | Set `TAVILY_API_KEY` in `.env` for web search with official sites and publication dates. Without it, the web search covers Wikipedia only. |
 | Find a report or an action | Press Ctrl K, or Cmd K on a Mac. |
 | Choose where research is saved | Set `NOEVRA_DATA_DIR` and leave `DATABASE_URL` empty to use SQLite there. The local launcher defaults to `data/`. |
 | Back up the library | Stop the server and copy the complete data directory. Each running workspace needs its own database. |

@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 import asyncio
+from email.utils import parsedate_to_datetime
 import html
 import re
 import time
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 from weakref import WeakKeyDictionary
 
 import httpx
@@ -149,6 +150,32 @@ async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
         return []
 
 
+async def crossref_record(doi: str) -> dict:
+    """The publisher's record of one work, or nothing when it is unknown."""
+    if not re.fullmatch(r"10\.\d{4,9}/[^\s?#]+", doi):
+        return {}
+    try:
+        async with httpx.AsyncClient(headers=USER_AGENT) as client:
+            found = await _get(client, f"https://api.crossref.org/works/{quote(doi)}", timeout=8.0)
+        item = found.json().get("message") or {}
+        dates = (item.get("published") or {}).get("date-parts") or [[]]
+        return {
+            "title": _plain(" ".join(item.get("title") or [])),
+            "authors": [
+                name
+                for person in (item.get("author") or [])[:5]
+                if (name := f"{person.get('given', '')} {person.get('family', '')}".strip())
+            ],
+            "published_date": str(dates[0][0]) if dates[0] else "",
+            "journal": _plain((item.get("container-title") or [""])[0]),
+            "doi": item.get("DOI") or doi,
+            "url": f"https://doi.org/{item.get('DOI') or doi}",
+        }
+    except Exception as exc:
+        logger.info("record_not_found", error_type=type(exc).__name__)
+        return {}
+
+
 def _plain(markup: str) -> str:
     """Text of an abstract without its markup, headings kept readable."""
     text = re.sub(r"<(jats:)?title>\s*abstract\s*</(jats:)?title>", " ", markup, flags=re.I)
@@ -244,6 +271,7 @@ async def openalex_search(query: str, max_results: int = 8) -> list[dict]:
                     "snippet": abstract[:6000],
                     "url": url,
                     "open_url": openly.get("landing_page_url") or "",
+                    "pdf_url": openly.get("pdf_url") or "",
                     "doi": doi,
                     "authors": [
                         (a.get("author") or {}).get("display_name", "")
@@ -415,51 +443,96 @@ async def arxiv_search(query: str, max_results: int = 8) -> list[dict]:
         return []
 
 
-async def tavily_search(query: str, max_results: int = 10) -> list[dict]:
+def _day(value) -> str:
+    """The date of a web page as YYYY-MM-DD, or nothing when it is not known."""
+    try:
+        return parsedate_to_datetime(value).date().isoformat()
+    except (TypeError, ValueError):
+        found = re.match(r"\d{4}-\d{2}-\d{2}", str(value or ""))
+        return found[0] if found else ""
+
+
+async def _tavily(query: str, max_results: int, only: tuple = ()) -> list[dict]:
+    """One request to Tavily, limited to the named sites when there are any."""
+    async with httpx.AsyncClient() as client:
+        resp = await client.post(
+            "https://api.tavily.com/search",
+            json={
+                "api_key": settings.tavily_api_key,
+                "query": query,
+                "max_results": min(max_results, 20),
+                "include_answer": False,
+                "include_raw_content": False,
+                "include_published_date": True,
+                **({"include_domains": list(only)} if only else {}),
+            },
+            timeout=25.0,
+        )
+    if resp.status_code == 429:
+        logger.warning("tavily_rate_limit_exceeded")
+        raise TavilyRateLimitError("Tavily search rate limit reached.")
+    if resp.status_code != 200:
+        raise RuntimeError(f"Tavily answered {resp.status_code}")
+    return [
+        {
+            "title": r.get("title", ""),
+            "url": r.get("url", ""),
+            "snippet": r.get("content", ""),
+            "published_date": _day(r.get("published_date")),
+            "journal": (urlsplit(r.get("url", "")).hostname or "").removeprefix("www."),
+            "source_type": "web",
+            "read": "excerpt",
+        }
+        for r in resp.json().get("results", [])
+    ]
+
+
+async def tavily_search(query: str, max_results: int = 10, sites: tuple = ()) -> list[dict]:
     """
     Search the web and news using Tavily API.
+
+    Named sites are searched on their own and take every other place in the list. Asked
+    together with the open web, official pages lose to commercial ones that repeat them.
     """
     if not settings.tavily_api_key:
         logger.warning("tavily_api_key_not_configured_falling_back")
         return await open_web_search(query, max_results=max_results)
 
+    asked = [_tavily(query, max_results, only) for only in ([sites] if sites else []) + [()]]
+    found = await asyncio.gather(*asked, return_exceptions=True)
+    lists = [rows for rows in found if isinstance(rows, list)]
+    if not lists:
+        problem = found[-1]
+        if isinstance(problem, TavilyRateLimitError):
+            raise problem
+        logger.warning("tavily_search_failed_falling_back", error_type=type(problem).__name__)
+        return await open_web_search(query, max_results=max_results)
+    merged: dict[str, dict] = {}
+    for index in range(max(map(len, lists))):
+        for rows in lists:
+            if index < len(rows):
+                merged.setdefault(rows[index]["url"], rows[index])
+    logger.info("tavily_search_done", results_count=len(merged))
+    return list(merged.values())[:max_results]
+
+
+async def extract_pages(urls: list[str]) -> dict[str, str]:
+    """Text of public web pages that did not open directly, by address. Empty without a key."""
+    if not settings.tavily_api_key or not urls:
+        return {}
     try:
         async with httpx.AsyncClient() as client:
             resp = await client.post(
-                "https://api.tavily.com/search",
-                json={
-                    "api_key": settings.tavily_api_key,
-                    "query": query,
-                    "max_results": min(max_results, 20),
-                    "include_answer": False,
-                    "include_raw_content": False,
-                },
-                timeout=25.0,
+                "https://api.tavily.com/extract",
+                headers={"Authorization": f"Bearer {settings.tavily_api_key}"},
+                json={"urls": urls[:20], "extract_depth": "basic", "format": "text"},
+                timeout=30.0,
             )
-            if resp.status_code == 429:
-                logger.warning("tavily_rate_limit_exceeded")
-                raise TavilyRateLimitError("Tavily search rate limit reached.")
-            if resp.status_code != 200:
-                logger.warning(f"tavily_api_error_{resp.status_code}_falling_back")
-                return await open_web_search(query, max_results=max_results)
-            data = resp.json()
-            results = data.get("results", [])
-            logger.info("tavily_search_done", results_count=len(results))
-            return [
-                {
-                    "title": r.get("title", ""),
-                    "url": r.get("url", ""),
-                    "snippet": r.get("content", ""),
-                    "source_type": "web",
-                    "read": "excerpt",
-                }
-                for r in results
-            ]
-    except TavilyRateLimitError:
-        raise
+        rows = resp.json().get("results", []) if resp.status_code == 200 else []
+        return {row["url"]: row["raw_content"] for row in rows if row.get("raw_content")}
     except Exception as exc:
-        logger.warning("tavily_search_failed_falling_back", error=str(exc))
-        return await open_web_search(query, max_results=max_results)
+        logger.warning("page_extraction_failed", error_type=type(exc).__name__)
+        return {}
 
 
 async def open_web_search(query: str, max_results: int = 6) -> list[dict]:

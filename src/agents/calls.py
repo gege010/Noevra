@@ -12,7 +12,7 @@ from typing import Awaitable, Callable, TypeVar
 
 import structlog
 from langchain_core.messages import HumanMessage, SystemMessage
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 
 from src.agents.capacity import effort as thinking
 from src.agents.contracts import json_object
@@ -139,6 +139,15 @@ async def ask(
             raise
 
 
+def fault(exc: ValueError) -> str:
+    """What was wrong with a reply, in words the model can act on."""
+    if not isinstance(exc, ValidationError):
+        return "it was not one valid JSON object"
+    return "; ".join(
+        f"{'.'.join(map(str, error['loc']))}: {error['msg']}" for error in exc.errors()[:3]
+    )
+
+
 async def ask_json(
     create, state: dict, system: str, prompt: Prompt, schema: type[Model], **options
 ) -> Model:
@@ -157,6 +166,6 @@ async def ask_json(
             if attempt:
                 raise
             logger.warning("model_json_invalid", stage=schema.__name__)
-            reason = "it was cut off; be briefer" if truncated(response) else type(exc).__name__
+            reason = "it was cut off; be briefer" if truncated(response) else fault(exc)
             problem = f"\n\nYour previous reply could not be used ({reason}). Return one complete JSON object only."
     raise AssertionError("unreachable")

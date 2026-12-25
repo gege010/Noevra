@@ -9,12 +9,13 @@ from datetime import datetime
 from typing import AsyncGenerator
 from fastapi import APIRouter, Depends, HTTPException, status, Query
 from fastapi.responses import Response, PlainTextResponse
+from pydantic import Field
 from urllib.parse import quote
 from sse_starlette.sse import EventSourceResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.deps import get_db
-from src.schemas.requests import ResearchRequest
+from src.schemas.requests import ModelConnection, ResearchRequest
 from src.schemas.responses import ResearchResponse, ResearchStatus, ReportResponse
 from src.agents.calls import ResearchError
 from src.agents.planner import planner_node
@@ -28,6 +29,7 @@ from src.services.research_service import (
 )
 from src.repositories.job_repository import JobRepository
 from src.agents import subscription
+from src.services import document_service
 from src.services.provider_service import provider_metadata, configured_key, validate_endpoint
 from src.config import get_settings
 
@@ -40,7 +42,18 @@ async def list_providers() -> dict:
     return provider_metadata()
 
 
-def require_connection(request: ResearchRequest) -> None:
+class Question(ModelConnection):
+    question: str = Field(min_length=3, max_length=1000)
+
+
+def require_documents(request: ResearchRequest) -> None:
+    if document_service.missing(request.documents):
+        raise HTTPException(
+            422, "One of your documents is no longer on this computer. Remove it and add it again."
+        )
+
+
+def require_connection(request: ModelConnection) -> None:
     """Refuse work that could only fail later for lack of a usable model connection."""
     if request.provider in subscription.ACCOUNTS:
         if not subscription.available(request.provider):
@@ -104,6 +117,7 @@ async def start_research(
     from src.services.job_runtime import runtime
 
     require_connection(request)
+    require_documents(request)
     job_id = str(uuid.uuid4())
     service = ResearchService(db)
     async with runtime.admission:
@@ -140,6 +154,7 @@ async def start_research(
             include_web=request.include_web,
             sources_limit=request.sources_limit,
             guidance=request.guidance,
+            documents=request.documents,
             plan=request.plan.model_dump(mode="json") if request.plan else None,
         )
     return ResearchResponse(
@@ -276,8 +291,32 @@ async def get_report(job_id: str, db: AsyncSession = Depends(get_db)) -> ReportR
         evidence_matrix=job.evidence_json or [],
         step_logs=job.step_logs_json or [],
         trace_url=job.trace_url,
+        asked=job.asked_json or [],
         generated_at=job.completed_at or datetime.utcnow(),
     )
+
+
+@router.post("/{job_id}/questions", summary="Ask a finished report a question")
+async def ask_report(job_id: str, body: Question, db: AsyncSession = Depends(get_db)) -> dict:
+    """Answered from the report's own sources, each sentence compared with them."""
+    service = ResearchService(db)
+    job = await service.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    if job.status != "done":
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="Report not ready yet")
+    require_connection(body)
+    try:
+        asked = await asyncio.wait_for(service.answer(job, body.question.strip(), body), 300)
+    except ResearchError as exc:
+        raise HTTPException(502, str(exc)) from None
+    except asyncio.TimeoutError:
+        raise HTTPException(504, "The model took too long to answer. Try again.") from None
+    except Exception:
+        raise HTTPException(
+            502, "The question could not be answered. Check the model connection and try again."
+        ) from None
+    return {"asked": asked}
 
 
 @router.get("/{job_id}/report/bibtex", summary="Export citations as BibTeX")

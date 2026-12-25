@@ -236,6 +236,21 @@ main { overflow-x: clip; }
 .guidance summary { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; margin-left: 1.65rem; color: var(--muted); font-weight: 600; }
 .guidance summary::before { content: ""; width: 0.7rem; height: 0.7rem; background: currentColor; clip-path: polygon(43% 0, 57% 0, 57% 43%, 100% 43%, 100% 57%, 57% 57%, 57% 100%, 43% 100%, 43% 57%, 0 57%, 0 43%, 43% 43%); transition: rotate 0.25s var(--glide); }
 .guidance[open] summary::before { rotate: 45deg; }
+/* Extra instructions and documents share a line until one of them opens */
+.composer-extras { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.5rem; padding-right: 1.65rem; }
+.guidance[open] { flex-basis: 100%; }
+.guidance[open] ~ * { margin-left: 1.65rem; }
+.attach input { width: 1px; min-height: 0; padding: 0; }
+.attach { position: relative; display: inline-flex; align-items: center; gap: 0.5rem; min-height: 2.75rem; color: var(--muted); font-weight: 600; cursor: pointer; }
+.attach::before { content: ""; width: 0.7rem; height: 0.7rem; background: currentColor; clip-path: polygon(43% 0, 57% 0, 57% 43%, 100% 43%, 100% 57%, 57% 57%, 57% 100%, 43% 100%, 43% 57%, 0 57%, 0 43%, 43% 43%); }
+.attach:hover { color: var(--ink); }
+.attach:has(:focus-visible) { outline: 3px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
+.attached { list-style: none; flex-basis: 100%; min-width: 0; margin-left: 1.65rem; }
+.attached li { display: flex; align-items: center; gap: 0.75rem; min-height: 2.75rem; border-top: 1px solid var(--line); }
+.attached li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.attached small { margin-left: auto; font-size: 0.9375rem; color: var(--muted); white-space: nowrap; }
+.attached .icon-button { margin-right: -0.75rem; }
+.composer.receiving { border-color: var(--accent); background: color-mix(in srgb, var(--raised), var(--accent) 6%); }
 .guidance summary:hover { color: var(--ink); }
 .composer-bar { display: flex; align-items: center; gap: 0.75rem; padding: 0.75rem 0.9rem 0.9rem; }
 .composer-bar .primary-button { margin-left: auto; }
@@ -376,6 +391,16 @@ th { border-bottom-color: var(--edge); font-weight: 700; }
 .citation { display: inline-block; min-width: 1.6em; margin: 0 0.12em; padding: 0 0.42em; border-radius: 99px; background: var(--tint); color: var(--ink); font: 650 0.68em/1.6 var(--sans); font-variant-numeric: tabular-nums; text-align: center; vertical-align: 0.2em; transition: background-color 0.15s; }
 .citation:hover, .citation.active { background: var(--accent-fill); color: #fff; }
 .citation:focus-visible { border-radius: 99px; }
+.ask-report { margin-top: 3.5rem; padding-top: 2.5rem; border-top: 1px solid var(--line); scroll-margin-top: 8rem; }
+.ask-report > .hint { margin-top: 0.3rem; }
+.ask-thread article { margin-top: 2rem; }
+.ask-thread h3 { font-size: 1.125rem; letter-spacing: -0.014em; margin-bottom: 0.6rem; overflow-wrap: anywhere; }
+.ask-thread .report-article { font-size: calc(var(--reading) * 0.95); }
+.ask-thread .report-article > :last-child { margin-bottom: 0; }
+.ask-gap { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 1.25rem; margin-top: 0.75rem; padding: 0.35rem 1.1rem; border-radius: 14px; background: var(--surface); }
+.ask-wait { display: flex; align-items: center; gap: 0.5rem; color: var(--muted); }
+.ask-field { display: flex; align-items: flex-end; gap: 0.5rem; margin-top: 1.75rem; padding: 0.4rem; border-radius: 28px; }
+.ask-field textarea { flex: 1; field-sizing: content; resize: none; min-height: 2.75rem; max-height: 30vh; padding: 0.6rem 1.05rem; border: 0; background: none; box-shadow: none !important; }
 .open-questions { margin-top: 3.5rem; padding: 1.75rem 1.85rem 1.1rem; border-radius: 24px; background: var(--surface); }
 .open-questions ul { list-style: none; margin-top: 0.5rem; }
 .open-questions li { display: flex; justify-content: space-between; align-items: center; gap: 1.25rem; padding: 0.5rem 0; }
@@ -632,7 +657,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.42); }
   .home-view h1 { font-size: clamp(1.75rem, 8.6vw, 2.4rem); }
   .composer textarea:is(#queryInput, #deskPlan) { padding-inline: 1.25rem; font-size: 1.1875rem; }
   .composer textarea#deskPlan { font-size: 1rem; }
-  .guidance summary { margin-left: 1.25rem; }
+  .guidance summary, .attached, .guidance[open] ~ * { margin-left: 1.25rem; }
+  .composer-extras { flex-direction: column; align-items: stretch; padding-right: 1.25rem; }
+  .guidance:not([open]) ~ .attach { margin-left: 1.25rem; }
   .composer-bar { flex-wrap: wrap; }
   .depth { flex: 1 1 100%; }
   .depth label { flex: 1; }

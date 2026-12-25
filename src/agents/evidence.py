@@ -31,6 +31,13 @@ def has_text(source: dict) -> bool:
     )
 
 
+def dated(source: dict) -> str:
+    """The year of a paper, or the full date of a web page, which may be out of date in weeks."""
+    return str(source.get("published_date") or "")[
+        : 10 if source.get("source_type") == "web" else 4
+    ]
+
+
 def corpus_passages(source: dict) -> list[str]:
     """Every stretch of text actually retrieved for a source."""
     texts = [source.get("passage") or source.get("snippet") or ""]

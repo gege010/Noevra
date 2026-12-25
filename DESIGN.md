@@ -37,7 +37,7 @@ Blue means "you can act on this". Status colours belong to claims, and each stat
 
 ## Components
 
-- **Question field.** The first page is one centred field with depth, model and start inside it. The latest report and its map follow below.
+- **Question field.** The first page is one centred field with depth, model and start inside it. Added documents are listed inside the field, one line each. The latest report and its map follow below.
 - **Evidence map** (`evidence-map.js`). A filled point on the edge is a source a claim used, with its reference number; a hollow one was read but not used. Lines appear only for passages that support or weaken. Pointing at a claim or a source lights its sightlines; choosing a source opens it.
 - **Small map** (`thumb`). The same drawing for a library row, from the `map` field of the job list. A stopped run is an empty dashed triangle.
 - **Lane mark** (`laneMark`). A triangle with one corner marked.

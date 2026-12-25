@@ -6,6 +6,7 @@ proposes both together and tends to agree with itself, so stances are decided he
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 from typing import Literal
@@ -14,12 +15,14 @@ import structlog
 from pydantic import BaseModel, Field, field_validator
 
 from src.agents.calls import ask_json
+from src.agents.capacity import capacity
 from src.agents.evidence import UNTRUSTED_DATA, validate_claim
 from src.agents.llm_factory import create_llm
 
 logger = structlog.get_logger()
 
 PAIRS = 24
+AT_ONCE = 3
 # A study's aim is a question, not a finding.
 AIM = re.compile(
     r"^(?:(?:objectives?|aims?|purpose)\b|(?:we|this (?:study|paper|review)) (?:aim|aims|aimed|seek|seeks|sought) to\b)",
@@ -69,11 +72,13 @@ async def second_reading(
     state: dict, ledger: list[dict], sources: list[dict], today: str
 ) -> tuple[list[dict], bool]:
     """Return the ledger with re-judged stances, and whether the reading completed."""
+    # Also claims the first reading called unverified: with an exact passage that may state
+    # them, the passage decides, not the label.
     fresh = [
         (claim, entry)
         for claim in ledger
-        if claim["status"] in ("supported", "contested")
-        or any(e.get("stance") == "weakens" for e in claim["evidence"])
+        if claim["status"] != "stale"
+        and any(e.get("stance") in ("supports", "weakens") for e in claim["evidence"])
         for entry in claim["evidence"]
         if not entry.get("audited")
     ]
@@ -85,12 +90,14 @@ async def second_reading(
         sentence = whole_sentence(entry["passage"], by_id.get(entry.get("source_id")))
         return row | ({"sentence": sentence} if sentence else {})
 
-    try:
-        for start in range(0, len(fresh), PAIRS):
-            pairs = [
-                pair(start + i, claim, entry)
-                for i, (claim, entry) in enumerate(fresh[start : start + PAIRS], 1)
-            ]
+    turns = asyncio.Semaphore(AT_ONCE if capacity(state).wide else 1)
+
+    async def judge(start: int) -> list[Verdict]:
+        pairs = [
+            pair(start + i, claim, entry)
+            for i, (claim, entry) in enumerate(fresh[start : start + PAIRS], 1)
+        ]
+        async with turns:
             result = await ask_json(
                 create_llm,
                 state,
@@ -103,7 +110,11 @@ Return only this JSON, with one entry per pair:
                 Audit,
                 max_tokens=3500,
             )
-            verdicts |= {row.pair: row.verdict for row in result.verdicts}
+        return result.verdicts
+
+    try:
+        for rows in await asyncio.gather(*(judge(at) for at in range(0, len(fresh), PAIRS))):
+            verdicts |= {row.pair: row.verdict for row in rows}
     except Exception as exc:
         # The first reading still stands; the caller tells the reader this one is missing.
         logger.error("second_reading_failed", error_type=type(exc).__name__)

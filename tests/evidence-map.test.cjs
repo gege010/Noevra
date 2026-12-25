@@ -57,3 +57,10 @@ test("a library map draws one mark per located claim and stays empty without a r
   assert.ok(thumb(null, "stopped").includes("blank stopped"));
   assert.ok(!thumb(null).includes("sight"));
 });
+
+test("every status is drawn with a valid path, wherever the claim lands", () => {
+  for (const status of ["supported", "contested", "unverified", "stale"]) {
+    const drawn = svg(sources, [claim(["S-1", "S-2"], status)]);
+    for (const [, d] of drawn.matchAll(/ d="([^"]*)"/g)) assert.ok(!/\d\.\d+\.\d/.test(d), d);
+  }
+});

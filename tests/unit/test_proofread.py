@@ -6,7 +6,18 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
-from src.agents.proofread import Headings, proofread, split_sentences, summary, units_of, unmatched
+from src.agents.proofread import (
+    Headings,
+    Unit,
+    proofread,
+    rebuild,
+    split_sentences,
+    summary,
+    units_of,
+    unmatched,
+    usable_correction,
+)
+from src.agents.references import name_studies
 
 SOURCES = [
     dict(source_id="S-01", title="Trial", passage="Sleep improved by 12.4 minutes near parks."),
@@ -98,6 +109,79 @@ async def test_a_correction_with_a_new_figure_or_a_failed_reading_is_not_used():
         readings(dict(verdict="absent")),
     )
     assert record["changes"][0]["now"] == ""
+
+
+def test_a_correction_takes_figures_only_from_checked_passages():
+    # The same trial also gives 1.69, for another comparison.
+    source = dict(
+        SOURCES[0], passage="Sleep improved by 12.4 minutes near parks, or 1.69 by roads."
+    )
+    unit = Unit("Parks improve sleep by 12 minutes for all [1].", "sentence", 0, {1})
+    used = [
+        usable_correction(unit, text, [source], LEDGER)
+        for text in ("Parks improve sleep by 12.4 minutes.", "Parks improve sleep by 1.69 minutes.")
+    ]
+    assert used == ["Parks improve sleep by 12.4 minutes [1].", ""]
+
+
+@pytest.mark.asyncio
+async def test_a_brief_remark_goes_when_the_sentence_it_points_at_was_cut_down():
+    draft = "# T\n\n## Answer\nSleep improved, perhaps from quiet [1]. That explanation is untested [1]."
+    text, *_ = await run(
+        draft,
+        readings(
+            dict(verdict="partly", added="perhaps from quiet", correction="Sleep improved."),
+            dict(verdict="open"),
+        ),
+        readings(dict(verdict="stated")),
+    )
+    assert "Sleep improved [1]." in text and "explanation" not in text
+
+
+@pytest.mark.asyncio
+async def test_two_sentences_cut_down_to_the_same_fact_say_it_once():
+    draft = (
+        "# T\n\n## Answer\nParks improve sleep for all [1]. So parks improve sleep in cities [1]."
+    )
+    cut = dict(verdict="partly", correction="Parks improve sleep.")
+    text, *_ = await run(
+        draft,
+        readings({**cut, "added": "for all"}, {**cut, "added": "in cities"}),
+        readings(dict(verdict="stated"), dict(verdict="stated")),
+    )
+    assert text.count("Parks improve sleep [1].") == 1 and "cities" not in text
+
+
+def test_a_table_keeps_its_header_until_its_last_row_goes():
+    table = "| Study | Result |\n| --- | --- |\n| One trial of parks | 12 minutes [1] |\n| Another trial of parks | 40 minutes [1] |"
+    lines = f"## Results\nSleep rose in both of them [1].\n\n{table}\n\nAfter the table [1].".split(
+        "\n"
+    )
+    units = units_of(lines, NAMES)
+    rows = [i for i, unit in enumerate(units) if unit.kind == "row"]
+    one = rebuild(lines, units, {rows[1]: ""}, {})
+    assert "| Study | Result |\n| --- | --- |\n| One trial of parks | 12 minutes [1] |\n" in one
+    none = rebuild(lines, units, dict.fromkeys(rows, ""), {})
+    assert "|" not in none and none.endswith("After the table [1].")
+
+
+def test_a_number_used_as_a_word_becomes_a_name():
+    sources = [
+        dict(authors=["John Trepanowski", "A. Kroeger"]),
+        dict(authors=["Ada Lin"]),
+        dict(journal="bps.go.id"),
+        {},
+    ]
+    text = (
+        "Third, [1] is one trial [1]. [2] finds more, since [3] shows it. [4] adds. Sleep rose [2]."
+    )
+    assert name_studies(text, sources) == (
+        "Third, the study by Trepanowski et al. [1] is one trial [1]. The study by Lin [2] finds "
+        "more, since bps.go.id [3] shows it. [4] adds. Sleep rose [2]."
+    )
+    assert (
+        name_studies("[1] menemukan", sources, "id") == "Studi oleh Trepanowski dkk. [1] menemukan"
+    )
 
 
 @pytest.mark.asyncio

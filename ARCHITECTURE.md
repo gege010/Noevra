@@ -16,12 +16,15 @@ planner -> researcher -> verifier -> second reading -+-> writer* -> reviewer -> 
 | Stage | Module | What it does |
 | --- | --- | --- |
 | Plan | `planner.py` | Splits the question into sub-questions and searches across three lanes. Uses the person's edited plan when there is one. |
-| Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, merges duplicates and opens public full text, from the page itself or from PubMed Central. |
-| Check | `verifier.py`, `evidence.py` | Proposes claims with quotes. Code then finds each quote in the source, drops the ones it cannot find and decides the status. |
-| Second reading | `audit.py` | A separate call sees only a claim, a passage and the sentence it was cut from. It names what each compares, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that. |
+| Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, merges duplicates and opens public full text: web pages, PDFs and PubMed Central. The person's own documents join in the first round, on top of the source budget. |
+| Check | `verifier.py`, `evidence.py` | Proposes claims with quotes. Code then finds each quote in the source, drops the ones it cannot find and decides the status. Wide connections read batches at the same time; claims two batches both made are then merged. |
+| Second reading | `audit.py` | A separate call sees only a claim, a passage and the sentence it was cut from. It names what each compares, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that, also for claims the first reading left unverified despite an exact passage. |
 | Write | `writer.py`, `references.py` | Writes from the ledger. Markers and the reference list are built from source records. |
-| Compare | `proofread.py` | A separate call compares each sentence with the texts of its sources. Code removes what they do not state, accepts a correction only if it adds no figure and passes the same reading, and repairs citations. An emptied section is refilled from supported claims. If the comparison fails, the draft stays and the report says so. |
+| Compare | `proofread.py` | A separate call compares each sentence with the texts of its sources. Code removes what they do not state, accepts a correction only if its figures stood in the sentence or in a passage behind a checked claim, and it passes the same reading, and repairs citations. An emptied section is refilled from supported claims. If the comparison fails, the draft stays and the report says so. |
 | Review | `reviewer.py` | Accepts, asks for a redraft, or sends named gaps back to search. |
+| Ask further | `followup.py` | Answers a question about a finished report from the same sources, opened again for that question, and compares each sentence of the answer as above. |
+
+For questions about rules, dates or events the planner names the sites of the bodies responsible. Tavily is then asked twice, once for those sites alone, and the two lists alternate: in one mixed search, commercial pages crowd out the official ones. Web sources carry their publication date. A web page that does not open directly is requested through Tavily's extraction, and one that stays shut gives its place to the next. From a long text, `portions` keeps the parts that hold the question's rarer words.
 
 `tools.py` sends every index request through `_get`, which keeps that index's pace, retries a brief refusal and rests an index that asks for a long pause. An index that does not answer raises `SearchUnavailable`, which is never treated as "nothing found": the researcher asks others and records it as `unanswered` in the step log.
 
@@ -42,7 +45,7 @@ Every model takes the same steps: it plans, chooses its papers from titles and a
 
 A long paper is cut to its opening, where the methods stand, and the parts nearest the question that carry figures. Study details pass through `evidence.locate` like any quote. The reviewer is told which established findings the draft never cites. No profile relaxes a rule about evidence.
 
-Claude Code and Codex are asked for more thought when writing and at deep depth. Deep research may take twice `RESEARCH_TIMEOUT_SECONDS`; no new round starts after 45% of the time, and no redraft after 55%. If time still runs out, the last complete draft is kept and marked.
+Claude Code and Codex are asked for more thought when writing and at deep depth. Deep research may take twice `RESEARCH_TIMEOUT_SECONDS`; no new round starts after 45% of the time, and no redraft after 70%. If time still runs out, the last complete draft is kept and marked.
 
 `REVISION_MAX` can lower the redrafts. Every model call goes through `calls.py`, which waits out rate limits, shortens prompts that are too long and repairs invalid JSON once.
 
@@ -61,6 +64,7 @@ Claude Code and Codex are asked for more thought when writing and at deep depth.
 | `src/agents/` | The research loop above. `llm_factory.py` is the only place that constructs a provider client. |
 | `src/agents/capacity.py` | How much each connection can read, check and write at once, and how long a run may take. The only place for limits that depend on the model. |
 | `src/agents/subscription.py` | Claude and ChatGPT plans. Runs the installed Claude Code or Codex once per model call, with no tools, no project files and no API keys in its environment, and turns its errors into advice. Codex answers made with a tool are discarded. Off in production. |
+| `src/services/document_service.py` | The person's own PDF, text and Markdown files. Keeps their text, not the file, under `data/documents/`, named by content, and deletes it with the last investigation that used it. |
 | `src/services/report_service.py`, `bibliography.py` | Typeset the PDF and write BibTeX from source records. |
 | `src/repositories/` | Persist jobs, settings without credentials, reports, source records and evidence. |
 | `src/db/` | Async storage, compatibility upgrades and local database process ownership. |

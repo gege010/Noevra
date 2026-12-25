@@ -137,6 +137,20 @@ class JobRepository:
         )
         return result.scalars().all()
 
+    async def documents_in_use(self) -> set[str]:
+        """The person's own files that some investigation still refers to."""
+        rows = await self._db.execute(select(ResearchJob.settings_json))
+        return {name for row in rows.scalars() for name in (row or {}).get("documents") or []}
+
+    async def save_answer(self, job_id: str, entry: dict) -> list[dict]:
+        """Add a question asked about a finished report, with its answer."""
+        job = await self.get(job_id)
+        if not job:
+            return []
+        job.asked_json = [*(job.asked_json or []), entry]
+        await self._db.commit()
+        return job.asked_json
+
     async def recover_interrupted(self):
         await self._db.execute(
             update(ResearchJob)
