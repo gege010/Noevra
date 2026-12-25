@@ -80,7 +80,7 @@ async def answer_question(
             str(i + 1): {
                 "title": sources[i].get("title", "")[:250],
                 "date": dated(sources[i]),
-                "text": source_text(sources[i], ledger, wanted, room.compared_text[level]),
+                "text": source_text(sources[i], ledger, wanted, room.full_text[level]),
             }
             for i in order
         }

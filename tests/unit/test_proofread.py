@@ -11,12 +11,14 @@ from src.agents.proofread import (
     Unit,
     proofread,
     rebuild,
+    source_text,
     split_sentences,
     summary,
     units_of,
     unmatched,
     usable_correction,
 )
+from src.agents.reading import terms
 from src.agents.references import name_studies
 
 SOURCES = [
@@ -150,6 +152,17 @@ async def test_two_sentences_cut_down_to_the_same_fact_say_it_once():
         readings(dict(verdict="stated"), dict(verdict="stated")),
     )
     assert text.count("Parks improve sleep [1].") == 1 and "cities" not in text
+
+
+def test_the_end_of_a_long_source_is_shown_when_it_is_what_matters():
+    filler = "The rule sets out the duties of providers of systems in general terms. " * 200
+    end = "Systems used by public authorities must comply by 2 August 2030."
+    source = dict(source_id="S-01", title="Rule", passage="A rule.", excerpts=[filler, end])
+    wanted = terms("When must public authorities comply?")
+    for limit in (9000, 1400):
+        shown = source_text(source, [], wanted, limit)
+        assert sum(map(len, shown)) <= limit + 10
+        assert limit < 2000 or end in " ".join(shown)
 
 
 def test_a_table_keeps_its_header_until_its_last_row_goes():
