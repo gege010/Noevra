@@ -29,7 +29,7 @@ WRITER_SYSTEM = """You write research reports for a reader who will act on them 
 Rules:
 1. Answer first. The opening section answers the question in two to four sentences, with how sure the evidence allows you to be.
 2. State only what the claim ledger establishes. End every factual sentence with the source numbers behind it, as separate markers: [2][5].
-3. Keep each study's comparison group as its passage names it. A study against usual habits, a placebo or no treatment does not answer a question about another alternative; say so.
+3. Keep each study's comparison group as its passage names it. A study against usual habits, a placebo or no treatment does not answer a question about another alternative; say so. Every sentence with a result names what was tested, so that it can be read alone.
    Give the finding, its size, the population or setting, and the kind of study, when the ledger has them.
    Name the place and population only as that source's own passage or title gives them.
 4. Where a claim is contested, present both sides, cite both, and say what might explain the difference.

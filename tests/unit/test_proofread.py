@@ -154,6 +154,28 @@ async def test_two_sentences_cut_down_to_the_same_fact_say_it_once():
     assert text.count("Parks improve sleep [1].") == 1 and "cities" not in text
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verdict", ["stated", "absent"])
+async def test_a_sentence_keeps_its_subject_when_its_opening_goes(verdict):
+    draft = "## Diets\n\nTimed eating gives a weaker signal. Six trials found 12.4 minutes more sleep [1]."
+    named = "Six trials of timed eating found 12.4 minutes more sleep."
+    replies = [
+        {"readings": [{"n": 1, "verdict": "absent"}, {"n": 2, "verdict": "stated"}]},
+        {"rows": [{"n": 1, "after": named}]},
+        {"readings": [{"n": 1, "verdict": verdict}]},
+    ]
+    model = SimpleNamespace(
+        ainvoke=AsyncMock(side_effect=[SimpleNamespace(content=json.dumps(x)) for x in replies])
+    )
+    state = dict(query="Q?", provider="groq", model="m", api_key="k", auth_type="api_key")
+    with patch("src.agents.proofread.create_llm", return_value=model):
+        text, _ = await proofread(state, draft, SOURCES, LEDGER, NAMES)
+    assert "weaker signal" not in text
+    # The subject is named only when the sources state the sentence that way.
+    assert ("of timed eating" in text) == (verdict == "stated")
+    assert "12.4 minutes more sleep [1]." in text
+
+
 def test_the_end_of_a_long_source_is_shown_when_it_is_what_matters():
     filler = "The rule sets out the duties of providers of systems in general terms. " * 200
     end = "Systems used by public authorities must comply by 2 August 2030."
