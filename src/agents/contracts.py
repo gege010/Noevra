@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date
 import json
 import re
-from typing import Annotated, Literal
+from typing import Annotated, Literal, get_args
 
 from pydantic import AliasChoices, BaseModel, Field, field_validator
 
@@ -41,6 +41,17 @@ class ResearchVector(BaseModel):
     search_query: str = Field(min_length=3, max_length=1500)
     target_engine: Engine
     rationale: str = Field(default="", max_length=2000)
+    # Web searches only: the sites of the bodies that decide or measure the matter.
+    sites: list[str] = Field(default_factory=list)
+
+    @field_validator("sites", mode="before")
+    @classmethod
+    def read_sites(cls, value):
+        """Bare domains; anything else a model writes here is left out."""
+        rows = value if isinstance(value, list) else []
+        names = [re.sub(r"^(?:https?://)?(?:www\.)?|/.*$", "", str(row).strip()) for row in rows]
+        named = [name.lower() for name in names if re.fullmatch(r"(?:[\w-]+\.)+[a-zA-Z]{2,}", name)]
+        return list(dict.fromkeys(named))[:5]
 
 
 class ResearchContract(BaseModel):
@@ -55,6 +66,23 @@ class ResearchContract(BaseModel):
 class ResearchPlan(BaseModel):
     vectors: list[ResearchVector] = Field(min_length=1, max_length=12)
     contract: ResearchContract | None = None
+
+    @field_validator("vectors", mode="before")
+    @classmethod
+    def mend(cls, value):
+        """One mislabelled search must not cost a model its whole plan."""
+        rows = []
+        for row in value if isinstance(value, list) else []:
+            if not isinstance(row, dict) or len(str(row.get("search_query") or "")) < 3:
+                continue
+            row = {"title": row.get("search_query"), **row}
+            named = str(row.get("lane")).lower()
+            engine = str(row.get("target_engine")).lower()
+            if engine not in get_args(Engine):
+                engine = named if named in get_args(Engine) else "openalex"
+            lane = named if named in get_args(Lane) else "independent"
+            rows.append({**row, "lane": lane, "target_engine": engine})
+        return rows[:12]
 
 
 class FollowUp(BaseModel):

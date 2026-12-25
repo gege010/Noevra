@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 import json
+import re
 
 import structlog
+from pydantic import BaseModel
 
 from src.agents.audit import second_reading
 from src.agents.calls import ResearchError, ask_json
@@ -15,6 +18,7 @@ from src.agents.evidence import (
     UNTRUSTED_DATA,
     compact_claims,
     coverage,
+    dated,
     has_text,
     locate,
     validate_claim,
@@ -25,6 +29,8 @@ from src.agents.state import AgentState
 
 logger = structlog.get_logger()
 
+# Batches a wide connection reads at the same time.
+AT_ONCE = 3
 # Rounds of searching each depth may spend before writing with what it has.
 ROUNDS = {"quick": 1, "standard": 2, "deep": 3}
 
@@ -37,7 +43,8 @@ Rules:
 4. When sources disagree, write one claim and attach passages from both sides with their stances. Never average a disagreement away.
 5. If a source bears on a claim already in the ledger, reuse that claim_id and add the new passage instead of writing a second claim.
 6. Prefer claims that several sources bear on. Ignore sources that are off topic.
-7. "unverified" means the text only hints at it. "stale" means newer evidence replaces it."""
+7. Say when a dated fact holds, using the source's date. When a newer source here replaces an older rule, figure or plan, claim the newer state and mark the older claim "stale". A proposal is not yet a rule. When the question is about the latest or present state, your first claim gives the most recent figure or state in these sources with its date. Look in the source with the newest date, its title and first lines included, and never offer an older figure as the latest.
+8. "unverified" means the text only hints at it. "stale" means newer evidence replaces it."""
 
 
 VERIFIER_WIDE = """
@@ -71,22 +78,35 @@ def source_view(source: dict, wanted: set[str], room: Capacity, level: int) -> d
     return {
         "source_id": source["source_id"],
         "title": source.get("title", "")[:200],
-        "year": str(source.get("published_date", ""))[:4],
+        "date": dated(source),
         "lane": source.get("lane", "primary"),
         "text": texts,
     }
 
 
-def merge(ledger: list[dict], rows: list, sources: list[dict], today: str) -> list[dict]:
-    """Fold a batch into the ledger: known claims gain evidence, new ones are added."""
-    by_id = {claim["claim_id"]: claim for claim in ledger}
+# "These sources do not say ..." is about the search, not the subject. No passage can state it.
+ABOUT_THE_SEARCH = re.compile(
+    r"^(?=.*\b(?:no|not|none|nothing|neither|cannot|tidak|belum)\b).*(?:\b(?:these|the (?:supplied|provided|given|available|retrieved|collected)|this) (?:source|text|document|excerpt|passage)s?\b"
+    r"|\bsumber(?:-sumber)? (?:ini|tersebut|yang (?:tersedia|diberikan))\b)",
+    re.IGNORECASE,
+)
+
+
+def merge(
+    ledger: list[dict], rows: list, sources: list[dict], today: str, known_ids: set[str]
+) -> list[dict]:
+    """Fold a batch into the ledger: known claims gain evidence, new ones are added.
+
+    Only identifiers the model was shown count. Any other is its own numbering.
+    """
+    by_id = {claim["claim_id"]: claim for claim in ledger if claim["claim_id"] in known_ids}
     by_text = {claim["claim"].casefold(): claim for claim in ledger}
     for row in rows:
         if not isinstance(row, dict) or not isinstance(row.get("claim"), str):
             continue
         text = " ".join(row["claim"].split())
         known = by_id.get(str(row.get("claim_id"))) or by_text.get(text.casefold())
-        if not text and not known:
+        if (not text and not known) or ABOUT_THE_SEARCH.search(text):
             continue
         if known:
             extra = row.get("evidence") if isinstance(row.get("evidence"), list) else []
@@ -105,6 +125,82 @@ def merge(ledger: list[dict], rows: list, sources: list[dict], today: str) -> li
         ledger.append(claim)
         by_text[text.casefold()] = claim
     return ledger
+
+
+LINE_UP_SYSTEM = """You compare claims drawn from different groups of papers, to find where they speak about the same thing.
+
+- "same": another claim that states the same finding about the same population, comparison and outcome, though its figures or wording may differ.
+- "opposite": another claim that denies it for the same population, comparison and outcome, for example an effect against no effect.
+A different outcome, population, comparison, dose or time point is a different claim, not a match. Leave out every claim that has no match. When in doubt, leave it out."""
+
+
+class Match(BaseModel):
+    claim: str
+    same: list[str] = []
+    opposite: list[str] = []
+
+
+class Matches(BaseModel):
+    matches: list[Match] = []
+
+
+TURNED = {"supports": "weakens", "weakens": "supports"}
+
+
+async def line_up(
+    state: AgentState, ledger: list[dict], sources: list[dict], today: str
+) -> list[dict]:
+    """Bring evidence on one claim together. The second reading then judges every passage anew."""
+    rows = [
+        {"id": claim["claim_id"], "claim": claim["claim"]}
+        for claim in ledger
+        if claim["status"] in ("supported", "contested")
+    ]
+    if len(rows) < 2:
+        return ledger
+    try:
+        found = await ask_json(
+            create_llm,
+            state,
+            LINE_UP_SYSTEM + UNTRUSTED_DATA,
+            f"""Claims:
+{json.dumps(rows, ensure_ascii=False)}
+
+Return only this JSON:
+{{"matches": [{{"claim": "{rows[0]["id"]}", "same": ["{rows[1]["id"]}"], "opposite": []}}]}}""",
+            Matches,
+            max_tokens=1500,
+        )
+    except Exception as exc:
+        # The claims still stand, each with the evidence its own batch gave it.
+        logger.warning("claims_not_lined_up", error_type=type(exc).__name__)
+        return ledger
+    by_id = {claim["claim_id"]: claim for claim in ledger}
+    offered, gone = {row["id"] for row in rows}, set()
+    for match in found.matches:
+        target = by_id.get(match.claim)
+        if match.claim not in offered or match.claim in gone or not target:
+            continue
+        for names, turned in ((match.same, False), (match.opposite, True)):
+            for name in names:
+                if name not in offered or name in gone or name == match.claim:
+                    continue
+                moved = [
+                    {
+                        **{key: value for key, value in entry.items() if key != "audited"},
+                        "stance": TURNED.get(entry["stance"], "neutral")
+                        if turned
+                        else entry["stance"],
+                    }
+                    for entry in by_id[name]["evidence"]
+                ]
+                target["evidence"] = target["evidence"] + moved
+                target["status"] = "supported"
+                gone.add(name)
+    if not gone:
+        return ledger
+    kept = [claim for claim in ledger if claim["claim_id"] not in gone]
+    return [validate_claim(claim, sources, index, today) for index, claim in enumerate(kept)]
 
 
 def in_batches(sources: list[dict], room: Capacity) -> list[list[dict]]:
@@ -187,8 +283,9 @@ async def verifier_node(state: AgentState) -> dict:
     batches = in_batches(pending, room)
 
     follow_ups, contradictions, read, failure = [], [], [], None
-    for batch in batches:
+    known_ids = {claim["claim_id"] for claim in ledger}
 
+    async def check(batch: list[dict]) -> VerificationOutput:
         def prompt(level: int) -> str:
             view = [source_view(s, wanted, room, level) for s in batch]
             known = [
@@ -198,6 +295,7 @@ async def verifier_node(state: AgentState) -> dict:
             details = f'  "study_details": [{{"source_id": "{batch[0]["source_id"]}", "passages": ["exact sentence"]}}],\n'
             numbered = "\n".join(f"{i}. {q}" for i, q in enumerate(questions, 1))
             return f"""Question: {state["query"]}
+Today: {today}
 Sub-questions:
 {numbered}
 
@@ -217,7 +315,7 @@ Return only this JSON, with at most {room.claims} claims:
       "question": 1,
       "status": "supported | contested | unverified | stale",
       "evidence": [{{"source_id": "{batch[0]["source_id"]}", "passage": "exact words from its text", "stance": "supports | weakens | neutral"}}],
-      "open_question": "what this evidence leaves unsettled, or empty",
+      "open_question": "one question a reader could research next because these studies leave it unsettled, never a remark about the text you were given, or empty",
       "methodological_caveats": "design or sample limits, or empty"
     }}
   ],
@@ -225,8 +323,8 @@ Return only this JSON, with at most {room.claims} claims:
   "follow_ups": [{{"question": 1, "search_query": "3 to 7 English keywords that could settle a sub-question still open", "target_engine": "openalex | pubmed | arxiv | crossref | web"}}]
 }}"""
 
-        try:
-            result = await ask_json(
+        async with turns:
+            return await ask_json(
                 create_llm,
                 state,
                 VERIFIER_SYSTEM + (VERIFIER_WIDE if room.wide else VERIFIER_STEPS) + UNTRUSTED_DATA,
@@ -234,18 +332,33 @@ Return only this JSON, with at most {room.claims} claims:
                 VerificationOutput,
                 max_tokens=4000,
             )
-        except ResearchError as exc:
-            # Keep what earlier batches established rather than losing the run.
-            failure = exc
+
+    turns = asyncio.Semaphore(AT_ONCE if room.wide else 1)
+    # Wide connections read their batches side by side and line the claims up afterwards.
+    # The others go one by one, each seeing what the batches before it established.
+    groups = [batches] if room.wide else [[batch] for batch in batches]
+    for group in groups:
+        results = await asyncio.gather(*(check(batch) for batch in group), return_exceptions=True)
+        for batch, result in zip(group, results):
+            if isinstance(result, ResearchError):
+                # Keep what other batches established rather than losing the run.
+                failure = result
+            elif isinstance(result, Exception):
+                logger.error("verifier_analysis_failed", error_type=type(result).__name__)
+            elif isinstance(result, BaseException):
+                raise result
+            else:
+                ledger = merge(ledger, result.evidence_ledger, sources, today, known_ids)
+                keep_details(sources, result.study_details, room.details)
+                follow_ups += result.follow_ups
+                contradictions += result.cross_study_contradictions
+                read += [s["source_id"] for s in batch]
+        if failure:
             break
-        except Exception as exc:
-            logger.error("verifier_analysis_failed", error_type=type(exc).__name__)
-            continue
-        ledger = merge(ledger, result.evidence_ledger, sources, today)
-        keep_details(sources, result.study_details, room.details)
-        follow_ups += result.follow_ups
-        contradictions += result.cross_study_contradictions
-        read += [s["source_id"] for s in batch]
+        if not room.wide:
+            known_ids = {claim["claim_id"] for claim in ledger}
+    if room.wide and len(batches) > 1 and not failure:
+        ledger = await line_up(state, ledger, sources, today)
     if failure and not any(c["status"] in ("supported", "contested") for c in ledger):
         raise failure
     if not read and not ledger:
@@ -266,7 +379,8 @@ Return only this JSON, with at most {room.claims} claims:
         and (open_questions or thin)
         and time_for_more(state, 0.45)
         and state.get("current_iteration", 0) < rounds
-        and len(sources) < state.get("sources_limit", 20)
+        and (state.get("include_academic", True) or state.get("include_web", True))
+        and len(sources) < state.get("sources_limit", 20) + len(state.get("documents") or [])
     ):
         next_searches = plan_follow_ups(state, questions, open_questions, follow_ups, thin)
 

@@ -67,6 +67,7 @@ class ReportResponse(BaseModel):
     evidence_matrix: list[dict[str, Any]] = Field(default_factory=list)
     step_logs: list[dict[str, Any]] = Field(default_factory=list)
     trace_url: str | None = None
+    asked: list[dict[str, Any]] = Field(default_factory=list)
     generated_at: datetime
     tokens_used: int | None = None
     report_content: str | None = None  # alias for report_markdown (API compat)

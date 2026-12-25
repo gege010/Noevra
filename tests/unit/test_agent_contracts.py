@@ -5,9 +5,12 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from langchain_core.messages import AIMessage
+from pydantic import ValidationError
 
+from src.agents.calls import fault
+from src.agents.contracts import ResearchPlan
 from src.agents.evidence import validate_claim
-from src.agents.planner import planner_node
+from src.agents.planner import fallback_vectors, planner_node
 from src.agents.reviewer import reviewer_node
 from src.agents.state import default_state
 from src.agents.verifier import verifier_node
@@ -139,3 +142,33 @@ async def test_writer_rejects_truncated_output():
     with patch("src.agents.writer.create_llm", return_value=model):
         with pytest.raises(RuntimeError):
             await writer_node(state)
+
+
+def test_one_mislabelled_search_does_not_cost_the_plan():
+    search = dict(title="Guidance", search_query="park walking guidance")
+    plan = ResearchPlan.model_validate(
+        {
+            "vectors": [
+                {**search, "lane": "web", "target_engine": "web", "sites": ["who.int"] * 3},
+                {**search, "lane": "counter", "target_engine": "scholar"},
+                {"lane": "primary", "target_engine": "openalex"},
+            ]
+        }
+    )
+    assert [(v.lane, v.target_engine) for v in plan.vectors] == [
+        ("independent", "web"),
+        ("counter", "openalex"),
+    ]
+    assert plan.vectors[0].sites == ["who.int"]
+
+
+def test_the_plan_of_last_resort_searches_for_words_in_more_than_one_index():
+    rows = fallback_vectors({"query": "Does walking in parks improve sleep in adults?"}, 4)
+    assert rows[0]["search_query"] == "walking parks improve sleep adults"
+    assert len({row["target_engine"] for row in rows}) > 1
+
+
+def test_a_refused_reply_names_the_field_that_was_wrong():
+    with pytest.raises(ValidationError) as caught:
+        ResearchPlan.model_validate({"vectors": []})
+    assert fault(caught.value).startswith("vectors: ")

@@ -133,6 +133,7 @@
                 placeholder="Does remote work make software teams less productive?"
                 aria-describedby="formError"
               ></textarea>
+              <div class="composer-extras">
               <details class="guidance" id="guidanceBox">
                 <summary>Tell the agents what to check</summary>
                 <label class="visually-hidden" for="deskPlan">What the agents should check</label>
@@ -143,6 +144,16 @@
                   placeholder="Studies since 2020. Separate self-reported from measured output."
                 ></textarea>
               </details>
+              <label class="attach" for="documentInput"
+                >Add your own documents<input
+                  class="visually-hidden"
+                  type="file"
+                  id="documentInput"
+                  accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
+                  multiple
+              /></label>
+              <ul class="attached" id="documentList" aria-label="Your documents" hidden></ul>
+              </div>
               <div class="composer-bar">
                 <fieldset class="depth" id="depthField">
                   <legend class="visually-hidden">Depth</legend>
@@ -255,6 +266,16 @@
           <nav id="reportToc" class="report-toc" aria-label="Report contents"></nav>
           <div class="document-main">
             <article id="reportArticle" class="report-article"></article>
+            <section id="askReport" class="ask-report" aria-labelledby="askReportTitle">
+              <h2 id="askReportTitle">Ask about this report</h2>
+              <p class="hint" id="askReportNote">Answered from the sources above, opened again for your question.</p>
+              <div id="askThread" class="ask-thread" aria-live="polite"></div>
+              <form id="askForm" class="composer ask-field" novalidate>
+                <label class="visually-hidden" for="askInput">Your question about this report</label>
+                <textarea id="askInput" rows="1" maxlength="1000" placeholder="How large was the effect in older adults?" aria-describedby="askReportNote"></textarea>
+                <button class="primary-button" id="askBtn" type="submit">Ask</button>
+              </form>
+            </section>
             <section id="openQuestions" class="open-questions" aria-labelledby="openQuestionsTitle" hidden></section>
           </div>
           <aside id="inspector" class="inspector" aria-label="Evidence behind the report"></aside>

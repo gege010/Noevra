@@ -9,10 +9,15 @@ import structlog
 
 from src.agents.calls import ResearchError, ask, message_text, truncated
 from src.agents.capacity import capacity, effort
-from src.agents.evidence import UNTRUSTED_DATA
+from src.agents.evidence import UNTRUSTED_DATA, dated
 from src.agents.llm_factory import create_llm
 from src.agents.proofread import Headings, proofread, summary
-from src.agents.references import cited_numbers, format_reference, normalise_citations
+from src.agents.references import (
+    cited_numbers,
+    format_reference,
+    name_studies,
+    normalise_citations,
+)
 from src.agents.state import AgentState
 
 logger = structlog.get_logger()
@@ -42,7 +47,7 @@ Write as the lead author of a review that specialists will read closely and some
 Argument
 - Reason across studies. A paragraph makes one point and brings together whatever bears on it; never give each paper its own paragraph in turn.
 - Weigh, do not count. Say which study bears most directly on the question and why: its design, comparison, size, duration and outcome. Let that decide what you conclude when results pull apart.
-- Give each key result once, in full: the size with its interval, against what, in whom, after how long. Then say what it means for the question.
+- Give each key result once, in full: the size with its interval, against what or per what change in the exposure, in whom, after how long. Then say what it means for the question.
 - Keep apart what readers confuse: no evidence of a difference and evidence of no difference; an association and an effect; a statistical and a practical difference; the outcome measured and the outcome asked about.
 - Before you write, find the result in the ledger that most threatens your answer, and the longest or largest direct test. Both belong in the report, whichever way they point.
 - When studies disagree, look for the reason in their populations, comparisons, doses, durations and measures, and say whether it is shown or only plausible.
@@ -89,7 +94,7 @@ def studies_view(sources: list[dict], used: set[int]) -> str:
     rows = {
         str(n): {
             "title": source.get("title", "")[:250],
-            "year": str(source.get("published_date", ""))[:4],
+            "date": dated(source),
             "read": source.get("read", ""),
             "in_its_words": source.get("details") or [],
         }
@@ -101,6 +106,17 @@ def studies_view(sources: list[dict], used: set[int]) -> str:
 
 def without_references(draft: str) -> str:
     return re.split(r"(?m)^## (?:References|Daftar pustaka)\s*$", draft)[0].strip()
+
+
+# A remark to whoever asked for the draft, about the draft: "Note on the revision: I kept ...".
+ASIDE = re.compile(
+    r"(?im)^[ \t>*_(\[]*(?:(?:(?:revision|revised|editor'?s|drafting|author'?s|writer'?s) notes?\b"
+    r"|notes? (?:on|about|to|for|regarding) (?:the |this |my )?(?:revis|draft|edit|review|chang|report))"
+    r"|catatan (?:revisi|perbaikan|penulis|untuk (?:peninjau|editor)|tentang revisi)"
+    r"|(?:changes|corrections|revisions) (?:made|in this)\b"
+    r"|(?:here is|this is|below is|berikut(?: ini)?(?: adalah)?) (?:the |my |a )?(?:revis|draf|laporan yang)"
+    r"|i(?:'ve| have)? (?:revis|correct|remov|kept|chang|added|rewr|fixed)).*(?:\n(?![ \t]*\n|#).*)*\n?"
+)
 
 
 def told(claim: dict) -> str | None:
@@ -215,6 +231,7 @@ async def writer_node(state: AgentState) -> dict:
         records = "\n".join(f"[{i}] {references[i]}" for i in listed)
         studies = studies_view(sources, set(listed))
         return f"""Question: {state["query"]}
+Today: {contract.get("as_of") or ""}. Say what holds now, and give the date of anything that may change. If the question asks for the latest state, open with the most recent one in the ledger.
 Length: {room.lengths.get(depth, room.lengths["standard"])} words. Shorter is right when the evidence is thin.
 Language: {"Bahasa Indonesia, formal and natural" if indonesian else "English"}
 {f"The researcher asked you to cover: {state['guidance']}" if state.get("guidance") else ""}
@@ -235,7 +252,7 @@ Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "statu
 {len(references)} retrieved source records; metadata is not claim verification. Citable numbers:
 {records}
 {f"An earlier draft was reviewed. Fix this: {revision}" if revision else ""}
-{f"Revise the earlier draft: repair every fault named above, keep what was not faulted, and return the whole report. Earlier draft:{chr(10)}{earlier}" if earlier else ""}"""
+{f"Revise the earlier draft: repair every fault named above, keep what was not faulted, and return the whole report and nothing else: no note about what you changed or could not check. Earlier draft:{chr(10)}{earlier}" if earlier else ""}"""
 
     draft, problem = "", ""
     if allowed or not state.get("verification_report"):
@@ -259,6 +276,7 @@ Coverage of sub-questions: {json.dumps([{"question": row.get("question"), "statu
                 break
     proof = None
     if draft and not problem and allowed:
+        draft = name_studies(draft, sources, state.get("language", "en"))
         read, proof = await proofread(
             state, draft, sources, ledger, Headings(opening, disagree, remaining, strength)
         )
@@ -360,6 +378,7 @@ async def compose(state: AgentState, prompt, numbers: dict[str, int]) -> str:
     # One level of sections, separated by their headings alone.
     draft = re.sub(r"(?m)^#{3,}(?=\s)", "##", draft)
     draft = re.sub(r"(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$\n?", "", draft)
+    draft = ASIDE.sub("", draft)
     # The reference list is generated from records, so any model-written one is dropped.
     draft = re.split(
         r"(?im)^(?:#{1,6}|\*\*)\s*(?:\d+\.?\s*)?(?:references|daftar pustaka|referensi|bibliography)\b.*$",

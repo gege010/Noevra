@@ -38,7 +38,7 @@
     if (status === "contested")
       return `<circle class="mark-line" ${at}/><path class="mark-half" d="M${x} ${y - r}a${r} ${r} 0 0 1 0 ${2 * r}z"/>`;
     if (status === "stale")
-      return `<circle class="mark-line" ${at}/><path class="mark-stroke" d="M${x - r * 0.7} ${y + r * 0.7}L${x + r * 0.7} ${y - r * 0.7}"/>`;
+      return `<circle class="mark-line" ${at}/><path class="mark-stroke" d="M${x - r * 0.7} ${+y + r * 0.7}L${+x + r * 0.7} ${y - r * 0.7}"/>`;
     return `<circle class="mark-line" ${at}/>`;
   }
   function statusMark(status) {

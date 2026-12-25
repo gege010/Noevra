@@ -16,7 +16,8 @@ from src.agents.references import cited_numbers, format_reference, normalise_cit
 from src.agents.state import default_state
 from src.agents.supervisor import build_supervisor_graph
 from src.agents.tools import _abstract_from_index, _arxiv_query, _parse_pubmed
-from src.agents.writer import ledger_view, opening_problem, without_codes
+from src.agents.verifier import merge
+from src.agents.writer import ASIDE, ledger_view, opening_problem, without_codes
 from src.services.bibliography import to_bibtex
 from src.services.report_service import ReportService
 
@@ -323,6 +324,50 @@ async def test_second_reading_overrules_the_stance_the_verifier_proposed():
         assert model.ainvoke.await_count == 1, "passages already judged are not judged again"
     with patch("src.agents.audit.create_llm", side_effect=RuntimeError):
         assert await second_reading(state, [ledger[1]], sources, "x") == ([ledger[1]], True)
+
+
+@pytest.mark.asyncio
+async def test_a_passage_decides_even_when_the_first_reading_called_the_claim_unverified():
+    source = dict(source_id="S-01", title="A", snippet="Parks were linked to better sleep.")
+    row = dict(source_id="S-01", passage=source["snippet"], stance="supports")
+    ledger = [
+        dict(claim_id="C-01", claim="Parks help.", status="unverified", evidence=[row]),
+        dict(claim_id="C-02", claim="Old.", status="stale", evidence=[dict(row)]),
+        dict(claim_id="C-03", claim="Nothing found.", status="unverified", evidence=[]),
+    ]
+    answer = dict(verdicts=[dict(pair=1, verdict="states")])
+    model = SimpleNamespace(ainvoke=AsyncMock(return_value=reply(answer)))
+    with patch("src.agents.audit.create_llm", return_value=model):
+        result, complete = await second_reading(default_state("q", "j"), ledger, [source], "x")
+    assert complete and [c["status"] for c in result] == ["supported", "stale", "unverified"]
+
+
+def test_what_the_sources_lack_is_not_a_claim():
+    source = dict(source_id="S-01", title="A", snippet="Prices rose 3.01 percent in November.")
+    row = dict(source_id="S-01", passage=source["snippet"], stance="supports")
+    rows = [
+        dict(claim=text, status="supported", evidence=[row])
+        for text in (
+            "Tidak ada data dalam sumber ini tentang sasaran.",
+            "These sources do not say whether prices fell.",
+            "Prices did not fall in November.",
+            "This document sets the target at 3 percent.",
+        )
+    ]
+    kept = [claim["claim"] for claim in merge([], rows, [source], "x", set())]
+    assert kept == [rows[2]["claim"], rows[3]["claim"]]
+
+
+def test_remarks_about_the_draft_never_reach_the_report():
+    kept = "Notes of caution apply to this result [1].\nIts authors revised it.\n\nNotable gains followed."
+    for aside in (
+        "**Note on the revision:** The dates agree with yours\nand I have no tool to check.",
+        "*Catatan revisi:* angka telah diperbaiki.",
+        "Changes made: two sentences were cut.",
+        "I have revised the opening.",
+        "Here is the revised report:",
+    ):
+        assert ASIDE.sub("", f"{kept}\n{aside}\n").strip() == kept
 
 
 def test_opening_answer_must_be_checkable_by_itself():

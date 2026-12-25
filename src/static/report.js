@@ -26,7 +26,10 @@ const notesKey = () => "notes." + state.report.job_id;
 function sourceMeta(source) {
   const authors = (source.authors || []).filter(Boolean);
   const people = authors.length > 3 ? `${authors.slice(0, 3).join(", ")} and others` : authors.join(", ");
-  return [people, source.journal, String(source.published_date || "").slice(0, 4)]
+  const day = String(source.published_date || "");
+  // A paper is known by its year; a web page may be out of date within weeks.
+  const when = source.source_type === "web" && day.length === 10 ? formatDate(`${day}T12:00:00Z`) : day.slice(0, 4);
+  return [people, source.journal, when]
     .filter((part) => part && part !== "web")
     .join(". ");
 }
@@ -40,6 +43,7 @@ function displayReport(report) {
   renderStats();
   renderWarning();
   renderArticle();
+  renderAsked();
   renderOpenQuestions();
   state.evidenceFilter = "all";
   $("sourceSearch").value = "";
@@ -118,16 +122,22 @@ function renderArticle() {
   article.innerHTML = html;
   // The question is already the page heading; the report's own title stays in exports.
   if (article.firstElementChild?.tagName === "H1") article.firstElementChild.remove();
-  article.querySelectorAll("[data-citation]").forEach((button) => {
+  nameCitations(article);
+  $("reportToc").innerHTML = toc.length
+    ? `<h2>Contents</h2>${toc.map((item) => `<a href="#${item.id}" data-section="${item.id}">${inlineMarkdown(item.text)}</a>`).join("")}<a href="#askReport" data-ask>Ask about this report</a>`
+    : "";
+  typesetMath(article);
+}
+function nameCitations(host) {
+  host.querySelectorAll("[data-citation]").forEach((button) => {
     const source = state.report.sources[button.dataset.citation - 1];
     if (source) button.setAttribute("aria-label", `Source ${button.dataset.citation}: ${source.title || "untitled"}`);
     else button.replaceWith(`[${button.dataset.citation}]`);
   });
-  $("reportToc").innerHTML = toc.length
-    ? `<h2>Contents</h2>${toc.map((item) => `<a href="#${item.id}" data-section="${item.id}">${inlineMarkdown(item.text)}</a>`).join("")}`
-    : "";
+}
+function typesetMath(host) {
   if (window.renderMathInElement)
-    window.renderMathInElement(article, {
+    window.renderMathInElement(host, {
       delimiters: [
         { left: "$$", right: "$$", display: true },
         { left: "\\[", right: "\\]", display: true },
@@ -135,6 +145,57 @@ function renderArticle() {
       ],
       throwOnError: false,
     });
+}
+/* Questions put to a finished report. The exchange is saved with it. */
+function renderAsked(waiting = "") {
+  const rows = (state.report.asked || []).map(
+    (row) =>
+      `<article><h3>${esc(row.question)}</h3>${
+        row.answer ? `<div class="report-article">${renderMarkdown(row.answer).html}</div>` : ""
+      }${
+        row.covered
+          ? ""
+          : `<p class="ask-gap"><span>${row.answer ? "This report's sources settle only part of it." : "This report's sources do not answer this."}</span><button class="text-button" type="button" data-investigate="${esc(row.question)}">Investigate it</button></p>`
+      }${row.checked === false ? '<p class="hint">This answer could not be compared with its sources. Check the passages before you rely on it.</p>' : ""}</article>`,
+  );
+  if (waiting)
+    rows.push(`<article><h3>${esc(waiting)}</h3><p class="ask-wait" aria-busy="true">Reading the sources for this question</p></article>`);
+  $("askThread").innerHTML = rows.join("");
+  nameCitations($("askThread"));
+  typesetMath($("askThread"));
+}
+async function askReport(event) {
+  event.preventDefault();
+  const report = state.report,
+    question = $("askInput").value.trim();
+  if ($("askBtn").disabled) return;
+  if (question.length < 3) return $("askInput").focus();
+  if (!state.model) return openModelSettings();
+  $("askInput").value = "";
+  renderAsked(question);
+  try {
+    const { asked } = await busy($("askBtn"), "Asking", () =>
+      post(`/api/v1/research/${encodeURIComponent(report.job_id)}/questions`, { ...connection(), question }),
+    );
+    report.asked = asked;
+    if (state.report !== report || state.view !== "report")
+      return notify("Your question about a report was answered.", false, { label: "Open", href: `#/r/${report.job_id}` });
+    renderAsked();
+    const last = $("askThread").lastElementChild;
+    if (last.getBoundingClientRect().top < 120 || last.getBoundingClientRect().top > innerHeight - 160)
+      last.scrollIntoView({ block: "center", behavior: window.NoevraWorkspace.reducedMotion() ? "instant" : "smooth" });
+  } catch (error) {
+    notify(error.message, true);
+    if (state.report !== report) return;
+    renderAsked();
+    $("askInput").value ||= question;
+  }
+}
+function goToAsk() {
+  setReportTab("Document");
+  // Often thousands of pixels away, too far to be worth watching.
+  $("askForm").scrollIntoView({ block: "center", behavior: "instant" });
+  $("askInput").focus({ preventScroll: true });
 }
 function renderOpenQuestions() {
   const open = [
@@ -297,6 +358,7 @@ function renderSources() {
           const used = uses.get(source.source_id);
           const { LANES, laneMark } = window.NoevraMap;
           const facts = [
+            source.document_id && "Your document",
             READ_LEVELS[source.read] && READ_LEVELS[source.read],
             LANES[source.lane] && laneMark(source.lane) + LANES[source.lane].label,
             used ? `Used in ${plural(used, "claim")}` : "Not quoted",
@@ -440,8 +502,19 @@ function bindReport() {
     event.preventDefault();
     setReportTab(tabs[(next + tabs.length) % tabs.length].dataset.tab, true);
   });
+  $("askForm").addEventListener("submit", askReport);
+  $("askInput").addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+      event.preventDefault();
+      $("askForm").requestSubmit();
+    }
+  });
   document.addEventListener("click", (event) => {
     const hit = (selector) => event.target.closest(selector);
+    if (hit("[data-ask]")) {
+      event.preventDefault();
+      goToAsk();
+    }
     if (hit("[data-tab]")) setReportTab(hit("[data-tab]").dataset.tab);
     if (hit("[data-open-tab]")) setReportTab(hit("[data-open-tab]").dataset.openTab, true);
     if (hit("[data-citation]")) showInspector("source", hit("[data-citation]").dataset.citation - 1);

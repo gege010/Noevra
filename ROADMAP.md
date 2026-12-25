@@ -7,6 +7,9 @@ Where the work stands. Update this file with every change that finishes or opens
 The version stays here until the owner approves a new one. Finished work is added to this list.
 
 - **Research.** A loop that returns to search for open questions and reads public full text. A second reading judges every passage, and every sentence of the report is compared with its sources; the method page lists what was changed.
+- **Follow-up questions.** Ask about a finished report. The answer comes from its sources, opened again, and is checked like the report.
+- **Your own documents.** PDF, text and Markdown files take part in an investigation beside what the search finds.
+- **Current events.** Web searches go to official sites as well as the open web, and pages carry their publication date. PDFs on the web are read.
 - **Sources.** Search keeps to each index's pace. When one does not answer, others fill in and the report says which was missing.
 - **Models.** A Claude or ChatGPT plan through Claude Code or Codex on the same computer, API keys for six providers, or a local endpoint.
 - **Reading and writing.** Each model chooses its papers, reads their methods and results, records how each study was done and revises its own draft. Small or metered models do this in short steps; capable ones read papers nearly whole and write longer, argued reviews.
@@ -17,16 +20,16 @@ Known limits: the model decides whether a passage or sentence holds up, so resul
 
 ## Next
 
-- **Check deep depth on more subjects.** It has been tried once with a live model, and one round was enough there.
+- **Check another round at deep depth.** Two live runs with capable models had enough after one round of search, so the return to search is still only tested with a fake model.
 - **Measure research quality.** A fixed set of questions with known answers: contradictory studies, outdated facts, invented citations, instructions hidden in pages, too little evidence.
 - **Notice shared origins.** Two papers on the same dataset, or a preprint and its article, should not count as two independent stations.
 - **Resume after a restart.** An interrupted investigation is marked and must be run again.
 
 ## Later
 
-- Follow-up questions that build on an earlier report's evidence.
 - Notes stored with the library, so they are not tied to one browser.
-- Upload of the person's own PDFs as sources.
+- Follow-up questions that search for new sources when the report's own do not answer.
+- Scanned documents, which hold no text to read.
 - A library longer than the latest 100 investigations.
 
 ## Never checked

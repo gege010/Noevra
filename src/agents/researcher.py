@@ -12,14 +12,16 @@ import structlog
 from src.agents.calls import ResearchError, ask_json
 from src.agents.capacity import Capacity, capacity
 from src.agents.contracts import Selection
-from src.agents.evidence import UNTRUSTED_DATA, has_text
+from src.agents.evidence import UNTRUSTED_DATA, dated, has_text
 from src.agents.llm_factory import create_llm
 from src.agents.reading import portions, read_page, terms
 from src.agents.state import AgentState
+from src.services import document_service
 from src.agents.tools import (
     SearchUnavailable,
     arxiv_search,
     crossref_search,
+    extract_pages,
     open_full_texts,
     openalex_search,
     pubmed_search,
@@ -89,13 +91,20 @@ def searches_for(state: AgentState) -> list[dict]:
     )
 
 
-def readable_url(source: dict) -> str:
-    """The address most likely to hold readable full text."""
+def readable_urls(source: dict) -> list[str]:
+    """The addresses that may hold readable full text, most readable first."""
     if source.get("source_type") == "arxiv" and source.get("arxiv_id"):
-        return f"https://arxiv.org/html/{source['arxiv_id']}"
-    if source.get("open_url"):
-        return source["open_url"]
-    return source.get("url", "") if source.get("source_type") == "web" else ""
+        name = source["arxiv_id"]
+        return [f"https://arxiv.org/html/{name}", f"https://arxiv.org/pdf/{name}"]
+    own = source.get("url") if source.get("source_type") == "web" else ""
+    found = [source.get("open_url") or own, source.get("pdf_url")]
+    return [url for url in dict.fromkeys(found) if url]
+
+
+def own_documents(state: AgentState) -> list[dict]:
+    """The person's own files as source records, ahead of anything a search finds."""
+    texts = [document_service.load(name) for name in state.get("documents") or []]
+    return [document_service.as_source(document) for document in texts if document]
 
 
 async def read_sources(sources: list[dict], question: str, limit: int, room: Capacity) -> int:
@@ -112,10 +121,28 @@ async def read_sources(sources: list[dict], question: str, limit: int, room: Cap
 
     async def read(source: dict) -> bool:
         async with semaphore:
-            return attach(source, await read_page(readable_url(source)))
+            for url in readable_urls(source):
+                if attach(source, await read_page(url)):
+                    return True
+            return False
 
-    pages = [source for source in sources if readable_url(source)][:limit]
-    opened = sum(await asyncio.gather(*(read(source) for source in pages)))
+    for source in sources:
+        document = document_service.load(source.get("document_id") or "")
+        if document:
+            focus = wanted | terms(source["title"])
+            source["excerpts"] = portions(document["text"], focus, room.kept_text)
+    pages, opened = [source for source in sources if readable_urls(source)], 0
+    while pages and opened < limit:
+        # Pages that refuse to open make room for the next ones.
+        batch, pages = pages[: limit - opened], pages[limit - opened :]
+        opened += sum(await asyncio.gather(*(read(source) for source in batch)))
+        shut = {
+            source["url"]: source
+            for source in batch
+            if source.get("source_type") == "web" and source.get("read") != "full text"
+        }
+        texts = await extract_pages(list(shut))
+        opened += sum(attach(source, texts.get(url, "")) for url, source in shut.items())
     # Most records carry no address of an open copy, but a public archive may hold one.
     closed = [s for s in sources if s.get("doi") and s.get("read") != "full text"]
     if opened < limit and closed:
@@ -132,6 +159,7 @@ Judge each by its title and abstract:
 - Directness first: the same population, exposure, comparison and outcome as the question. Leave out animal, laboratory or neighbouring-topic work unless the question is about it.
 - Then strength: for effects, systematic reviews and large or long controlled studies above small or short ones; for facts, original data and official documents.
 - Keep the pivotal original studies as well as the reviews that pool them, and the best work that disagrees or finds nothing.
+- For rules, dates, prices, products and events: the official text or the body responsible first, then established news organisations, and the most recent of either. Commercial blogs and sellers' pages only when nothing better covers the point.
 - Prefer current work where it replaces older work. Of near-duplicates, keep one.
 Leaving out weak or off-topic papers is better than filling the list."""
 
@@ -144,7 +172,7 @@ async def choose(state: AgentState, found: list[tuple[dict, dict]], limit: int) 
         {
             "n": n,
             "title": source.get("title", "")[:250],
-            "year": str(source.get("published_date", ""))[:4],
+            "date": dated(source),
             "where": source.get("journal") or source.get("source_type", ""),
             "cited_by": source.get("citation_count"),
             "abstract": (source.get("snippet") or "")[: room.offered_text],
@@ -159,9 +187,10 @@ async def choose(state: AgentState, found: list[tuple[dict, dict]], limit: int) 
             CHOICE_SYSTEM + UNTRUSTED_DATA,
             f"""Question: {state["query"]}
 Sub-questions: {json.dumps(questions, ensure_ascii=False)}
+Today: {date.today().isoformat()}
 {f"The researcher asked: {state['guidance']}" if state.get("guidance") else ""}
 
-Papers:
+Papers and pages:
 {json.dumps(rows, ensure_ascii=False)}
 
 Choose at most {limit}, most useful first. Return only this JSON:
@@ -190,6 +219,11 @@ async def researcher_node(state: AgentState) -> dict:
     if depth == "quick":
         limit = min(limit, 14 if room.wide else 8)
     first_round = not state.get("current_iteration", 0)
+    own = own_documents(state) if first_round else []
+    # The person's own files come on top of what the searches may collect.
+    limit += len(state.get("documents") or [])
+    seen_dois |= {source["doi"].casefold() for source in own if source["doi"]}
+    seen_titles |= {source["title"].casefold().strip() for source in own}
     # Keep room to act on what the first round fails to settle.
     may_return = state.get("max_iterations", 1) > 1 and depth != "quick"
     budget = round(limit * 0.7) if first_round and may_return and limit >= 10 else limit
@@ -202,14 +236,17 @@ async def researcher_node(state: AgentState) -> dict:
         "web": tavily_search,
     }
     academic, web = state.get("include_academic", True), state.get("include_web", True)
-    requests: dict[tuple[str, str], asyncio.Task] = {}
+    requests: dict[tuple[str, str, tuple], asyncio.Task] = {}
     trouble: dict[str, int] = {}
     answered: dict[str, int] = {}
 
-    async def fetch(engine: str, query: str) -> list[dict]:
+    async def fetch(engine: str, query: str, sites: tuple) -> list[dict]:
         try:
             results = await asyncio.wait_for(
-                engines[engine](query, max_results=per_search), timeout=60
+                engines[engine](
+                    query, max_results=per_search, **({"sites": sites} if sites else {})
+                ),
+                timeout=60,
             )
         except Exception as exc:
             reason = exc.reason if isinstance(exc, SearchUnavailable) else type(exc).__name__
@@ -219,8 +256,8 @@ async def researcher_node(state: AgentState) -> dict:
         answered[engine] = answered.get(engine, 0) + len(results)
         return results
 
-    async def shared(engine: str, query: str) -> list[dict]:
-        key = (engine, " ".join(query.split()))
+    async def shared(engine: str, query: str, sites: tuple = ()) -> list[dict]:
+        key = (engine, " ".join(query.split()), sites if engine == "web" else ())
         if key not in requests:
             requests[key] = asyncio.create_task(fetch(*key))
         return await requests[key]
@@ -232,7 +269,8 @@ async def researcher_node(state: AgentState) -> dict:
             engine = "web"
         elif engine not in engines or (engine == "web" and not web):
             engine = "openalex"
-        results = await shared(engine, query) if academic or web else []
+        sites = tuple(task.get("sites") or ())
+        results = await shared(engine, query, sites) if academic or web else []
         if not results and academic:
             # Two other indexes together, since either may know little about the subject.
             others = [name for name in ("crossref", "pubmed") if name != engine]
@@ -277,8 +315,9 @@ async def researcher_node(state: AgentState) -> dict:
         seen_dois.add(doi)
         seen_titles.add(title)
         fresh.append((task, result))
-    space = max(0, budget - len(existing))
+    space = max(0, budget - len(existing) - len(own))
     chosen = await choose(state, fresh, space) if fresh and space else []
+    chosen = [({"lane": "primary"}, source) for source in own] + chosen
     today = date.today().isoformat()
     added = [
         {
@@ -319,8 +358,9 @@ async def researcher_node(state: AgentState) -> dict:
             {
                 "node": "researcher",
                 "title": "Gathered sources" if first_round else "Searched again for what was open",
-                "detail": f"{len(added)} new sources from {len(requests)} searches"
+                "detail": f"{len(added) - len(own)} new sources from {len(requests)} searches"
                 + (f", chosen from {len(fresh)}" if len(fresh) > len(added) else "")
+                + (f", and {len(own)} of your own documents" if own else "")
                 + f"; {opened} opened in full text."
                 + trouble_note(trouble, answered),
                 "round": round_number,

@@ -16,7 +16,7 @@ import time
 
 ROOT = Path(__file__).resolve().parents[1]
 PATHS = ["src", "tests", "scripts", "run.py"]
-GROUPS = 4
+GROUPS = 6
 
 
 def main() -> int:

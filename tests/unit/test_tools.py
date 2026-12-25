@@ -3,7 +3,10 @@
 import httpx
 import pytest
 from unittest.mock import AsyncMock, patch, MagicMock
-from src.agents import tools
+from src.agents import researcher, tools
+from src.agents.capacity import WIDE
+from src.agents.contracts import ResearchVector
+from src.agents.reading import portions, terms
 from src.agents.tools import tavily_search, arxiv_search
 
 
@@ -54,6 +57,46 @@ async def test_tavily_search_rate_limit():
 
             with pytest.raises(TavilyRateLimitError):
                 await tavily_search("test")
+
+
+@pytest.mark.asyncio
+async def test_named_sites_are_searched_on_their_own_and_share_the_list(monkeypatch):
+    asked = []
+
+    async def post(_self, _url, json, timeout):
+        only = json.get("include_domains")
+        asked.append(only)
+        site = "https://www.bps.go.id" if only else "https://blog.example"
+        rows = [
+            {"title": "t", "url": f"{site}/{n}", "content": "c", "published_date": date}
+            for n, date in enumerate(["Tue, 01 Dec 2026 00:00:00 GMT", None])
+        ]
+        shared = {"title": "t", "url": "https://both.example/", "content": "c"}
+        return httpx.Response(200, json={"results": [*rows, shared]})
+
+    monkeypatch.setattr("src.agents.tools.settings.tavily_api_key", "test-key")
+    monkeypatch.setattr(httpx.AsyncClient, "post", post)
+    rows = await tavily_search("inflation", 10, ("bps.go.id",))
+    assert sorted(asked, key=bool) == [None, ["bps.go.id"]]
+    assert [row["journal"] for row in rows] == [
+        "bps.go.id",
+        "blog.example",
+        "bps.go.id",
+        "blog.example",
+        "both.example",
+    ]
+    assert [row["published_date"] for row in rows[:3]] == ["2026-12-01", "2026-12-01", ""]
+
+
+def test_a_plan_keeps_only_plain_domains():
+    search = ResearchVector(
+        lane="primary",
+        title="Rules",
+        search_query="ai act dates",
+        target_engine="web",
+        sites=["https://www.EUR-Lex.europa.eu/eli", "the Commission", 7, "who.int"],
+    )
+    assert search.sites == ["eur-lex.europa.eu", "who.int"]
 
 
 @pytest.mark.asyncio
@@ -146,3 +189,27 @@ async def test_open_copies_are_matched_by_their_own_doi_and_read_without_referen
     assert texts == {
         "10.1/own": "Weight fell by 3.1 kg in the fasting group over twelve months of follow up."
     }
+
+
+@pytest.mark.asyncio
+async def test_pages_that_refuse_to_open_are_extracted_and_make_room_for_others(monkeypatch):
+    sources = [
+        dict(source_id=f"S-0{n}", title="Rule", source_type="web", url=f"https://x.test/{n}")
+        for n in (1, 2, 3)
+    ]
+    body = "The rule applies from 2 December 2027 to every high-risk system. " * 40
+    extract = AsyncMock(return_value={"https://x.test/2": body})
+    monkeypatch.setattr(
+        researcher, "read_page", AsyncMock(side_effect=lambda url: body if url[-1] == "3" else "")
+    )
+    monkeypatch.setattr(researcher, "extract_pages", extract)
+    assert await researcher.read_sources(sources, "When does the rule apply?", 2, WIDE) == 2
+    assert [source.get("read") for source in sources] == [None, "full text", "full text"]
+    assert extract.await_args_list[0].args[0] == ["https://x.test/1", "https://x.test/2"]
+
+
+def test_the_part_of_a_long_text_that_answers_is_kept():
+    filler = "The rule on systems sets out duties for providers of systems and their conformity. "
+    text = filler * 400 + "The date of application is deferred to December 2027. " + filler * 400
+    kept = " ".join(portions(text, terms("When is the application of the rule deferred?"), 6000))
+    assert "deferred to December 2027" in kept and len(kept) <= 6000

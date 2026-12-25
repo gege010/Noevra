@@ -68,7 +68,8 @@
     peek.classList.add("shown");
   }
   function initPeek() {
-    const article = $("reportArticle");
+    // The report and the answers to later questions share a column.
+    const article = document.querySelector(".document-main");
     article.addEventListener("pointerover", (event) => {
       const button = event.target.closest(".citation");
       if (!button || event.pointerType !== "mouse") return;
@@ -96,6 +97,7 @@
         ...[["Document", "Report"], ["Evidence", "Evidence"], ["Sources", "Sources"], ["Process", "Method"], ["Notes", "Notes"]].map(
           ([tab, name]) => ({ name: `Show ${name.toLowerCase()}`, note: "This report", icon: "file", run: () => setReportTab(tab, true) }),
         ),
+        { name: "Ask about this report", note: "This report", icon: "search", run: goToAsk },
         { name: "Copy as Markdown", note: "This report", icon: "copy", run: copyReport },
         { name: "Export as PDF", note: "This report", icon: "download", run: () => exportReport(document.querySelector("[data-export=pdf]")) },
       );

@@ -46,7 +46,7 @@ async def reviewer_node(state: AgentState) -> dict:
     revisions = state.get("revision_count", 0)
     room = capacity(state)
     allowed_revisions = min(
-        room.redrafts.get(state.get("depth", "standard"), 1) if time_for_more(state, 0.55) else 0,
+        room.redrafts.get(state.get("depth", "standard"), 1) if time_for_more(state, 0.7) else 0,
         get_settings().revision_max,
         max(0, state.get("max_iterations", 3) - 1),
     )
@@ -158,6 +158,7 @@ Return only this JSON:
         )
     can_search = (
         state.get("depth") != "quick"
+        and (state.get("include_academic", True) or state.get("include_web", True))
         and len(state.get("sources", [])) < state.get("sources_limit", 20)
         and state.get("current_iteration", 0) < state.get("max_iterations", 10)
     )

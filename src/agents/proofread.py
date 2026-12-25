@@ -18,7 +18,7 @@ from pydantic import BaseModel, Field, field_validator
 from src.agents.audit import whole_sentence
 from src.agents.calls import ask_json, notify
 from src.agents.capacity import capacity
-from src.agents.evidence import UNTRUSTED_DATA, corpus_passages
+from src.agents.evidence import UNTRUSTED_DATA, dated, corpus_passages
 from src.agents.llm_factory import create_llm
 from src.agents.reading import excerpt, terms
 from src.agents.references import cited_numbers
@@ -262,7 +262,7 @@ async def read_units(
             texts = {
                 str(n): {
                     "title": sources[n - 1].get("title", "")[:200],
-                    "year": str(sources[n - 1].get("published_date", ""))[:4],
+                    "date": dated(sources[n - 1]),
                     "text": source_text(sources[n - 1], ledger, wanted, room.compared_text[level]),
                 }
                 for n in used
@@ -324,12 +324,22 @@ def recited(unit: Unit, found_in: list[int]) -> str:
     return with_markers(MARKERS.sub("", unit.text), set(found_in))
 
 
-def usable_correction(unit: Unit, text: str, sources: list[dict]) -> str:
-    """A correction may only narrow: no new figure, no new source, no new length."""
+def usable_correction(unit: Unit, text: str, sources: list[dict], ledger: list[dict]) -> str:
+    """A correction may only narrow: no new figure, no new source, no new length.
+
+    A figure may come from a passage behind a checked claim. One found elsewhere in the source
+    may belong to another comparison, which the words alone do not show.
+    """
     text = " ".join(MARKERS.sub("", text).split())
     before = MARKERS.sub("", unit.text)
+    cited = {sources[n - 1].get("source_id") for n in unit.sources if 0 < n <= len(sources)}
     known = figures(before).union(
-        *(figures(full_text(sources[n - 1])) for n in unit.sources if 0 < n <= len(sources))
+        *(
+            figures(entry["passage"])
+            for claim in ledger
+            for entry in claim.get("evidence", [])
+            if entry.get("source_id") in cited and entry.get("stance") != "neutral"
+        )
     )
     if not text or unmatched(text, known) or len(text) > len(before) * 1.2 + 20:
         return ""
@@ -377,7 +387,9 @@ def rebuild(
     kept = [line.rstrip() for line in lines if line != "\0"]
     text = "\n".join(kept)
     # A table that lost every row keeps nothing worth showing.
-    text = re.sub(r"(?m)^\|.*\|\n\|[\s|:-]+\|\n?(?!\|)", "", text)
+    text = re.sub(
+        r"(?m)^[ \t]*\|.*\|[ \t]*\n[ \t]*\|[ \t|:-]+\|[ \t]*(?:\n(?![ \t]*\|)|\Z)", "", text
+    )
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
@@ -441,7 +453,7 @@ async def proofread(
             continue
         partly = reading.verdict == "partly"
         changes[index] = (
-            usable_correction(units[index], reading.correction, sources) if partly else ""
+            usable_correction(units[index], reading.correction, sources, ledger) if partly else ""
         )
     corrected = [index for index, new in changes.items() if new]
     if corrected:
@@ -458,13 +470,24 @@ async def proofread(
             if position not in second or second[position].verdict not in ("stated", "open"):
                 changes[index] = ""
 
+    # Two sentences cut down to the same fact say it once.
+    said = {plain(unit.text) for i, unit in enumerate(units) if i not in changes}
+    for index in sorted(i for i, new in changes.items() if new and units[i].kind == "sentence"):
+        if plain(changes[index]) in said:
+            changes[index] = ""
+        said.add(plain(changes[index]))
+
     for index in range(1, len(units)):
         unit, before = units[index], units[index - 1]
         if (
-            changes.get(index - 1) == ""
-            and unit.kind == before.kind == "sentence"
+            unit.kind == before.kind == "sentence"
             and unit.line == before.line
             and POINTING.match(unit.text)
+            and (
+                changes.get(index - 1) == ""
+                # A brief remark on a sentence that lost part of what it said.
+                or (index - 1 in changes and len(MARKERS.sub("", unit.text).split()) <= 6)
+            )
         ):
             # What it points at is gone, so its reader could not tell what it says.
             changes[index] = ""

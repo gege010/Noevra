@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import date
+import re
 
 import structlog
 
@@ -10,6 +11,7 @@ from src.agents.calls import ResearchError, ask_json
 from src.agents.capacity import capacity
 from src.agents.contracts import ResearchPlan
 from src.agents.llm_factory import create_llm
+from src.agents.reading import terms
 from src.agents.state import AgentState
 
 logger = structlog.get_logger()
@@ -30,8 +32,10 @@ Choose an engine for each search:
 - "crossref": books, humanities and older journal articles.
 - "web": official statistics, standards, policy documents, product documentation and recent events.
 
+A question about a rule, a date, a price, a product or an event is answered by documents and recent reports, not by papers. Use "web" for most of its searches and put the current year in at least one. For a "web" search, name in "sites" up to three domains of the bodies that decide, publish or measure the matter, such as eur-lex.europa.eu, who.int or a national statistics office. Leave "sites" empty when you are not sure of the domain.
+
 Write search queries as 3 to 7 plain keywords, always in English because the indexes are.
-Never use quotation marks, AND/OR operators, date ranges or full sentences: they return nothing."""
+Never use quotation marks, AND/OR operators or full sentences: they return nothing."""
 
 
 # For models that know their field well enough to look for particular work.
@@ -50,13 +54,15 @@ Sub-questions that help: how large the effect is and in which direction; for who
 
 
 def fallback_vectors(state: AgentState, count: int) -> list[dict]:
-    query = state["query"][:200]
+    # The indexes match words, so a whole sentence finds little.
+    words = [w for w in re.findall(r"[\w-]+", state["query"]) if terms(w)]
+    query = " ".join(words[:8]) or state["query"][:200]
     scholarly = ENGINES.get(state.get("domain_focus", "general"), "openalex")
     rows = [
         ("primary", "Original evidence", query, scholarly),
         ("independent", "Reviews and replications", f"{query} systematic review", "openalex"),
-        ("counter", "Limits and contrary results", f"{query} limitations criticism", "openalex"),
-        ("independent", "Comparative evaluations", f"{query} comparison evaluation", scholarly),
+        ("counter", "Limits and contrary results", f"{query} no effect", "openalex"),
+        ("independent", "Comparative evaluations", f"{query} trial", "crossref"),
         ("primary", "Reports and official data", query, "web"),
     ]
     return [
@@ -97,7 +103,7 @@ Return only this JSON:
     "must_resolve": ["sub-question", "sub-question"]
   }},
   "vectors": [
-    {{"lane": "primary", "title": "short title", "search_query": "three to seven keywords", "target_engine": "openalex", "rationale": "what this search would show"}}
+    {{"lane": "primary", "title": "short title", "search_query": "three to seven keywords", "target_engine": "openalex", "rationale": "what this search would show", "sites": []}}
   ]
 }}"""
         try:

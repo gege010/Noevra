@@ -26,6 +26,37 @@ def cited_numbers(text: str) -> set[int]:
     return {int(n) for n in re.findall(r"\[(\d{1,6})\](?!\()", text)}
 
 
+# A marker used as a noun: "Third, [3] is one trial", "since [5] pooled 24 studies".
+_AS_NOUN = re.compile(
+    r"(?P<before>^|[.!?;:]\s+|(?:^|[.!?]\s+)\w+,\s+|\b(?:since|as|because|but|and|whereas|while|that|in|by|from|than|of|both|with|whether|although|if|when|to|karena|tetapi|dan|sedangkan|bahwa|dalam|oleh|dari|daripada|dengan|jika)\s+)"
+    r"\[(?P<n>\d{1,3})\](?=\s+[a-z])",
+    re.MULTILINE,
+)
+
+
+def name_studies(text: str, sources: list[dict], language: str = "en") -> str:
+    """Give a source its name where the text uses only its number as a word."""
+
+    def named(match: re.Match) -> str:
+        n = int(match["n"])
+        source = sources[n - 1] if 0 < n <= len(sources) else {}
+        people = [author for author in source.get("authors") or [] if author]
+        if people:
+            family = _escape(people[0].split()[-1])
+            others = (" dkk." if language == "id" else " et al.") if len(people) > 1 else ""
+            name = ("studi oleh " if language == "id" else "the study by ") + family + others
+        elif source.get("journal"):
+            name = _escape(source["journal"])
+        else:
+            return match[0]
+        starts = not match["before"] or match["before"].strip()[-1:] in tuple(".!?")
+        if starts and people:
+            name = name[0].upper() + name[1:]
+        return f"{match['before']}{name} [{n}]"
+
+    return _AS_NOUN.sub(named, text)
+
+
 def _escape(text: str) -> str:
     return re.sub(r"([\\`*_{}\[\]<>|])", r"\\\1", " ".join(str(text or "").split()))
 
@@ -58,7 +89,7 @@ def format_reference(source: dict, style: str = "ieee") -> str:
     link = f"https://doi.org/{doi}" if doi else url or ""
     if style == "ieee":
         parts = [f"{people}, " if people else "", f"“{title},”", f" *{place}*," if place else ""]
-        return "".join(parts) + f" {year or 'n.d.'}." + (f" {link}" if link else "")
+        return "".join(parts) + (f" {year}." if year else " n.d.") + (f" {link}" if link else "")
     when = f"({year or 'n.d.'})"
     if style == "apa":
         lead = f"{people} {when}. " if people else ""

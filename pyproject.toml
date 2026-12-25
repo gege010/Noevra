@@ -32,7 +32,7 @@ include = ["src*"]
 src = ["static/**/*"]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.3.0", "pytest-asyncio>=0.23.0", "pytest-cov>=5.0.0", "pypdf>=6,<7", "ruff>=0.14,<1"]
+dev = ["pytest>=8.3.0", "pytest-asyncio>=0.23.0", "pytest-cov>=5.0.0", "ruff>=0.14,<1"]
 legacy = ["streamlit==1.57.0"]
 
 [tool.ruff]

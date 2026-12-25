@@ -66,6 +66,7 @@ async def init_db() -> None:
             ("evidence_json", "JSON"),
             ("step_logs_json", "JSON"),
             ("settings_json", "JSON"),
+            ("asked_json", "JSON"),
         ]:
             if col not in columns:
                 await conn.exec_driver_sql(
