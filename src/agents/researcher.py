@@ -139,12 +139,13 @@ async def read_sources(sources: list[dict], question: str, limit: int, room: Cap
         shut = {
             source["url"]: source
             for source in batch
-            if source.get("source_type") == "web" and source.get("read") != "full text"
+            if source.get("source_type") == "web" and not source.get("excerpts")
         }
         texts = await extract_pages(list(shut))
         opened += sum(attach(source, texts.get(url, "")) for url, source in shut.items())
     # Most records carry no address of an open copy, but a public archive may hold one.
-    closed = [s for s in sources if s.get("doi") and s.get("read") != "full text"]
+    # A saved record says it was read, but only its excerpts show that the text is here.
+    closed = [s for s in sources if s.get("doi") and not s.get("excerpts")]
     if opened < limit and closed:
         texts = await open_full_texts([source["doi"] for source in closed])
         for source in closed:
