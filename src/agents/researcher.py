@@ -20,7 +20,7 @@ from src.agents.origins import (
     trace_originals,
     without_retracted,
 )
-from src.agents.reading import portions, read_page, terms
+from src.agents.reading import portions, read_page, terms, untitled
 from src.agents.state import AgentState
 from src.services import document_service
 from src.agents.tools import (
@@ -128,7 +128,12 @@ async def read_sources(sources: list[dict], question: str, limit: int, room: Cap
     async def read(source: dict) -> bool:
         async with semaphore:
             for url in readable_urls(source):
-                if attach(source, await read_page(url)):
+                # Some results carry no title, or a file name for one. The document has its own.
+                details = {} if untitled(source.get("title", "")) else None
+                extra = {} if details is None else {"details": details}
+                if attach(source, await read_page(url, **extra)):
+                    if details and details.get("title"):
+                        source["title"] = details["title"]
                     return True
             return False
 
@@ -168,7 +173,12 @@ Judge each by its title and abstract:
 - Keep the pivotal original studies as well as the reviews that pool them, and the best work that disagrees or finds nothing.
 - For rules, dates, prices, products and events: the official text or the body responsible first, then established news organisations, and the most recent of either. Commercial blogs and sellers' pages only when nothing better covers the point.
 - Prefer current work where it replaces older work. Of near-duplicates, keep one.
-Leaving out weak or off-topic papers is better than filling the list."""
+Leaving out weak or off-topic papers is better than filling the list.
+
+For those you leave out, say why, by number: "off_topic" when it does not bear on the question, "weaker" when chosen work answers the same point with a stronger design, "repeats" when it repeats a chosen source, "outdated" when newer work replaces it, "no_room" when it was worth reading but the limit was reached."""
+
+# The only reasons shown to a reader. Anything else a model writes is not a reason.
+LEFT_OUT = ("off_topic", "weaker", "repeats", "outdated", "no_room")
 
 
 async def choose(
@@ -176,9 +186,28 @@ async def choose(
     found: list[tuple[dict, dict]],
     limit: int,
     held: list[dict] | tuple = (),
+    left: list[dict] | None = None,
 ) -> list:
-    """Let the model pick what to read. Without an answer the ranking by words stands."""
+    """Let the model pick what to read. Without an answer the ranking by words stands.
+
+    What was passed over is added to `left` with its reason, or none when none was given.
+    """
     room = capacity(state)
+
+    def passed_over(kept: list, reasons: dict[int, str]) -> list:
+        taken = {id(source) for _, source in kept}
+        if left is not None:
+            left.extend(
+                {
+                    "title": source.get("title", "")[:200],
+                    "url": source.get("url", ""),
+                    "why": reasons.get(n, "") if n <= len(offered) else "not_weighed",
+                }
+                for n, (_, source) in enumerate(found, 1)
+                if id(source) not in taken
+            )
+        return kept
+
     offered = found[: room.offered]
     rows = [
         {
@@ -207,17 +236,18 @@ Papers and pages:
 {json.dumps(rows, ensure_ascii=False)}
 
 Choose at most {limit}, most useful first. Return only this JSON:
-{{"keep": [3, 1]}}""",
+{{"keep": [3, 1], "left": {{"off_topic": [2], "weaker": [4]}}}}""",
             Selection,
         )
     except ResearchError:
         raise
     except Exception as exc:
         logger.warning("choice_failed", error_type=type(exc).__name__)
-        return found[:limit]
+        return passed_over(found[:limit], {})
     kept = [offered[n - 1] for n in dict.fromkeys(answer.keep) if 0 < n <= len(offered)]
     # A later round may find nothing worth adding, but the first needs something to read.
-    return kept[:limit] or ([] if state.get("sources") or held else found[:limit])
+    kept = kept[:limit] or ([] if state.get("sources") or held else found[:limit])
+    return passed_over(kept, {n: why for why in LEFT_OUT for n in answer.left.get(why, [])})
 
 
 async def researcher_node(state: AgentState) -> dict:
@@ -336,7 +366,8 @@ async def researcher_node(state: AgentState) -> dict:
 
     fresh = unseen(ranked)
     space = max(0, budget - len(existing) - len(own))
-    chosen = await choose(state, fresh, space) if fresh and space else []
+    left: list[dict] = []
+    chosen = await choose(state, fresh, space, left=left) if fresh and space else []
     chosen = [({"lane": "primary"}, source) for source in own] + chosen
     today, retracted, sources = date.today().isoformat(), [], list(existing)
     looking_for = f"{state['query']} {' '.join(task.get('search_query', '') for task in tasks)}"
@@ -366,7 +397,18 @@ async def researcher_node(state: AgentState) -> dict:
         found = await leads(papers, subject, query)
         pairs = [({"lane": "independent"}, work) for work in found]
         pairs = unseen([pair for pair in pairs if on_subject(pair[1], subject)])
-        return await choose(state, pairs, chased_room, papers) if pairs else []
+        return await choose(state, pairs, chased_room, papers, left) if pairs else []
+
+    async def extra(step: str, work) -> list:
+        """A step that only adds sources must not cost the run what it already has."""
+        try:
+            return await work
+        except ResearchError:
+            raise
+        except Exception as exc:
+            logger.error("extra_search_failed", step=step, error_type=type(exc).__name__)
+            skipped.append(step)
+            return []
 
     pages = room.pages.get(depth, 6)
     added, opened = await admit(chosen, pages)
@@ -379,11 +421,14 @@ async def researcher_node(state: AgentState) -> dict:
             "No usable sources were retrieved. Reword the question, or allow more source types."
         )
     chased, traced = [], []
+    skipped: list[str] = []
     if chased_room and time_for_more(state, 0.3):
-        chased, more = await admit(await chase(added), chased_room, found_through="references")
+        chased, more = await admit(
+            await extra("Reference lists", chase(added)), chased_room, found_through="references"
+        )
         added, opened = added + chased, opened + more
     if academic and not brief and added:
-        originals = await trace_originals(state, added, sources)
+        originals = await extra("Original studies", trace_originals(state, added, sources))
         traced, more = await admit(
             [({"lane": "primary"}, study) for study in originals], len(originals), traced=True
         )
@@ -419,12 +464,14 @@ async def researcher_node(state: AgentState) -> dict:
                 + (f" {len(chased)} came from reference lists and later citations." * bool(chased))
                 + (f" {len(traced)} are the original studies behind web pages." * bool(traced))
                 + (f" {len(retracted)} left out because they were retracted." * bool(retracted))
+                + (f" {' and '.join(skipped)} could not be searched." * bool(skipped))
                 + trouble_note(trouble, answered),
                 "round": round_number,
                 "search_calls": len(requests),
                 "retracted": [
                     {"title": s.get("title", ""), "url": s.get("url", "")} for s in retracted
                 ],
+                "left_out": left,
                 "unanswered": {ENGINE_NAMES[engine]: count for engine, count in trouble.items()},
                 "vectors": [] if first_round else tasks,
                 "sources": [

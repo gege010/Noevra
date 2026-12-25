@@ -221,12 +221,12 @@ function showFormError(message, field) {
   if (field) $(field).focus();
 }
 /* The model connection a request travels with. The key stays in this tab's memory. */
-function connection() {
-  const own = state.connections[state.provider] || {};
-  const local = ["ollama", "custom"].includes(state.provider);
+function connection(provider = state.provider, model = state.model) {
+  const own = state.connections[provider] || {};
+  const local = ["ollama", "custom"].includes(provider);
   return {
-    provider: state.provider,
-    model: state.model,
+    provider,
+    model,
     auth_type: own.auth === "oauth" ? "oauth" : "api_key",
     api_key: own.key || null,
     base_url: local ? own.endpoint || null : null,
@@ -555,7 +555,8 @@ function stopObservation() {
 }
 /* Time since the question was asked, from the server's own record. */
 function tick(job) {
-  const began = Date.parse(job.created_at ? `${job.created_at}Z` : "");
+  const from = job.resumed_at || job.created_at;
+  const began = Date.parse(from ? `${from}Z` : "");
   const seconds = Math.max(0, Math.floor((Date.now() - began) / 1000));
   $("runElapsed").textContent = Number.isNaN(began) || job.status === "failed"
     ? ""
@@ -611,7 +612,7 @@ function renderRun(job) {
   $("runFailure").hidden = !failed;
   if (failed)
     $("runFailure").innerHTML =
-      `<p>${esc(job.error || "The investigation stopped.")}</p><button class="primary-button" type="button" data-retry="${esc(job.job_id)}">Edit and run again</button>`;
+      `<p>${esc(job.error || "The investigation stopped.")}</p>${job.can_resume ? "<p>The finished steps are saved.</p>" : ""}<div class="run-failure-actions">${job.can_resume ? '<button class="primary-button" type="button" data-resume>Continue from here</button>' : ""}<button class="${job.can_resume ? "secondary" : "primary"}-button" type="button" data-retry="${esc(job.job_id)}">Edit and run again</button></div>`;
   const sources = logs.flatMap((log) => (log.node === "researcher" ? log.sources || [] : []));
   const claims = logs.findLast((log) => log.node === "verifier")?.claims || [];
   const drawn = `${sources.length}/${claims.length}`;
@@ -626,6 +627,28 @@ function renderRun(job) {
         : "Sources appear here as they are found.",
   });
 }
+const LEFT_OUT = {
+  off_topic: "Not about the question",
+  weaker: "Weaker than a chosen source on the same point",
+  repeats: "Repeats a chosen source",
+  outdated: "Replaced by newer work",
+  no_room: "Worth reading, but the source limit was reached",
+  not_weighed: "Ranked too low to be weighed",
+  "": "No reason given",
+};
+function leftOut(log) {
+  const rows = [
+    ...(log.retracted || []).map((source) => ({ ...source, why: "retracted" })),
+    ...(log.left_out || []),
+  ];
+  const groups = Object.entries({ retracted: "Retracted", ...LEFT_OUT })
+    .map(([why, name]) => [name, rows.filter((row) => row.why === why)])
+    .filter(([, group]) => group.length);
+  if (!groups.length) return "";
+  return `<details class="found left-out"><summary>See what was left out</summary>${groups
+    .map(([name, group]) => `<h3>${name}</h3><ul>${group.map(({ title, url }) => `<li>${/^https?:/.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(title || url)}</a>` : esc(title || "Untitled source")}</li>`).join("")}</ul>`)
+    .join("")}</details>`;
+}
 function logEntry(log) {
   const searches = log.vectors?.length
     ? `<ul>${log.vectors.map((v) => `<li>${laneMark(v.lane)}${esc(v.search_query)} <span>${esc(ENGINES[v.target_engine] || v.target_engine || "")}</span></li>`).join("")}</ul>`
@@ -637,7 +660,7 @@ function logEntry(log) {
   const changed = changes.length
     ? `<details class="found"><summary>See what was changed</summary><ul class="edits">${changes.map(({ was, now }) => `<li><span><del>${inlineMarkdown(was)}</del>${now ? `<ins>${inlineMarkdown(now)}</ins>` : "<small>Removed</small>"}</span></li>`).join("")}</ul></details>`
     : "";
-  return `<li class="leg"><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}${found}${changed}</li>`;
+  return `<li class="leg"><h2>${esc(log.title || log.node)}</h2><p>${esc(log.detail || "")}</p>${searches}${found}${leftOut(log)}${changed}</li>`;
 }
 async function refreshRun(id) {
   if (state.jobId !== id) return;
@@ -698,6 +721,20 @@ async function cancelRun() {
       request(`/api/v1/research/${encodeURIComponent(id)}`, { method: "DELETE" }),
     );
     refreshRun(id);
+  } catch (error) {
+    notify(error.message, true);
+  }
+}
+/* Goes on after the last finished step, with the model the investigation began with. */
+async function resumeRun(button) {
+  const job = state.run;
+  try {
+    await busy(button, "Continuing", () =>
+      post(`/api/v1/research/${encodeURIComponent(job.job_id)}/resume`, connection(job.provider, job.model)),
+    );
+    await openJob(job.job_id);
+    loadJobs();
+    $("activeQueryTitle").focus();
   } catch (error) {
     notify(error.message, true);
   }
@@ -818,8 +855,8 @@ function bindEvents() {
     if (action === "model") openModelSettings();
     if (action === "refresh") loadJobs();
     if (hit("close")) $(hit("close").dataset.close).close();
-    if (hit("retry"))
-      runAgain(state.run);
+    if (hit("retry")) runAgain(state.run);
+    if (hit("resume")) resumeRun(hit("resume"));
     if (hit("delete")) {
       state.deleting = hit("delete").dataset.delete;
       $("deleteQuestion").textContent = questionOf(

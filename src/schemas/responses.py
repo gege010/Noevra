@@ -51,6 +51,8 @@ class ResearchStatus(BaseModel):
     trace_url: str | None = None
     error: str | None = None
     created_at: datetime | None = None
+    resumed_at: datetime | None = None
+    can_resume: bool = False
     step_logs: list[dict[str, Any]] = Field(default_factory=list)
 
 

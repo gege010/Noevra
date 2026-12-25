@@ -28,6 +28,15 @@ STEPS = {
     "reviewing": "Reviewing the draft",
 }
 
+# Never saved: keys and addresses of a connection, and the clock of one run.
+UNSAVED = {"api_key", "base_url", "auth_type", "provider", "model", "started_at", "time_limit"}
+
+
+def saved_progress(state: dict) -> dict:
+    """What the finished steps produced, without anything that belongs to the connection."""
+    return {key: value for key, value in state.items() if key not in UNSAVED}
+
+
 # In-memory pub/sub queues for live SSE streaming to web clients
 _job_event_queues: dict[str, list[asyncio.Queue]] = {}
 
@@ -152,6 +161,12 @@ class ResearchService:
         }
         return await self._repo.save_answer(job.id, entry)
 
+    async def can_resume(self, job_id: str) -> bool:
+        return await self._repo.can_resume(job_id)
+
+    async def reopen(self, job_id: str, provider: str, model: str) -> bool:
+        return await self._repo.reopen(job_id, provider, model)
+
     async def cancel_job(self, job_id: str) -> bool:
         from src.services.job_runtime import runtime
 
@@ -180,6 +195,7 @@ class ResearchService:
         guidance: str = "",
         plan: dict | None = None,
         documents: list[str] | None = None,
+        resume: bool = False,
     ) -> None:
         """Run the research graph, saving and broadcasting each step as it finishes."""
         job = await self._repo.get(job_id)
@@ -203,16 +219,6 @@ class ResearchService:
         )
 
         try:
-            await self._repo.update_status(job_id, "planning")
-            await broadcast_event(
-                job_id,
-                {
-                    "type": "status",
-                    "status": "planning",
-                    "step": STEPS["planning"],
-                },
-            )
-
             state = default_state(
                 query=job.query,
                 job_id=job_id,
@@ -233,6 +239,11 @@ class ResearchService:
                 plan=plan,
                 documents=documents,
             )
+            if resume:
+                state |= saved_progress(await self._repo.checkpoint(job_id) or {})
+            at = state["status"] if state["status"] in STEPS else "reviewing"
+            await self._repo.update_status(job_id, at)
+            await broadcast_event(job_id, {"type": "status", "status": at, "step": STEPS[at]})
             limit = time_limit(depth, settings.research_timeout_seconds)
             state |= {"started_at": time.monotonic(), "time_limit": limit}
 
@@ -242,6 +253,9 @@ class ResearchService:
 
             async def run_graph():
                 current_state = state
+                if state["status"] == "done":
+                    # Only saving the finished report was interrupted.
+                    return current_state
                 async for output in graph.astream(
                     current_state, config={"recursion_limit": max_iterations * 4 + 10}
                 ):
@@ -251,7 +265,10 @@ class ResearchService:
                         next_status = node_output.get("status", "")
                         logs = node_output.get("step_logs") or []
                         await self._repo.update_progress(
-                            job_id, next_status if next_status in STEPS else None, logs or None
+                            job_id,
+                            next_status if next_status in STEPS else None,
+                            logs or None,
+                            saved_progress(current_state),
                         )
                         await broadcast_event(
                             job_id,

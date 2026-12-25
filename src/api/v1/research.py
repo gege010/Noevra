@@ -33,6 +33,20 @@ from src.services import document_service
 from src.services.provider_service import provider_metadata, configured_key, validate_endpoint
 from src.config import get_settings
 
+# Settings of an investigation that hold when it is resumed.
+RESUMED = (
+    "depth",
+    "domain_focus",
+    "citation_style",
+    "language",
+    "max_iterations",
+    "include_academic",
+    "include_web",
+    "sources_limit",
+    "guidance",
+    "documents",
+)
+
 router = APIRouter(prefix="/research", tags=["research"])
 
 
@@ -169,6 +183,40 @@ async def start_research(
     )
 
 
+@router.post("/{job_id}/resume", summary="Go on with a stopped investigation")
+async def resume_research(
+    job_id: str, connection: ModelConnection, db: AsyncSession = Depends(get_db)
+) -> dict:
+    """Starts after the last finished step. Keys are never saved, so the request brings its own."""
+    from src.services.job_runtime import runtime
+
+    service = ResearchService(db)
+    job = await service.get_job(job_id)
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    require_connection(connection)
+    kept = job.settings_json or {}
+    if document_service.missing(kept.get("documents") or []):
+        raise HTTPException(422, "A document of this investigation is no longer on this computer.")
+    async with runtime.admission:
+        if runtime.full:
+            raise HTTPException(
+                429, "The research queue is full. Wait for a running job to finish."
+            )
+        # A task that was just cancelled may still be closing.
+        if job_id in runtime.tasks or not await service.reopen(
+            job_id, connection.provider, connection.model
+        ):
+            raise HTTPException(409, "This investigation has no saved steps to go on from.")
+        runtime.start(
+            job_id,
+            **{key: kept[key] for key in RESUMED if key in kept},
+            **connection.model_dump(),
+            resume=True,
+        )
+    return {"job_id": job_id, "status": "queued"}
+
+
 @router.get("/{job_id}/stream", summary="Real-time Server-Sent Events stream of agent execution")
 async def stream_job_telemetry(job_id: str, db: AsyncSession = Depends(get_db)):
     """Stream live agent thoughts, vector formulation, citations, and status via SSE."""
@@ -266,6 +314,8 @@ async def get_job_status(job_id: str, db: AsyncSession = Depends(get_db)) -> Res
         trace_url=job.trace_url,
         error=job.error,
         created_at=job.created_at,
+        resumed_at=job.resumed_at,
+        can_resume=job.status == "failed" and await service.can_resume(job_id),
         step_logs=job.step_logs_json or [],
     )
 

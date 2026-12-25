@@ -112,6 +112,18 @@ class VerificationOutput(BaseModel):
 
 class Selection(BaseModel):
     keep: list[int]
+    # Why the others were left out, by reason. Commentary, so a bad shape never voids the choice.
+    left: dict[str, list[int]] = Field(default_factory=dict)
+
+    @field_validator("left", mode="before")
+    @classmethod
+    def usable_reasons(cls, value):
+        rows = value.items() if isinstance(value, dict) else []
+        return {
+            str(reason): [int(n) for n in numbers if str(n).isdigit()]
+            for reason, numbers in rows
+            if isinstance(numbers, list)
+        }
 
 
 class ReviewOutput(BaseModel):

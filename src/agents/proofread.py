@@ -50,6 +50,12 @@ WORKINGS = re.compile(
     re.IGNORECASE,
 )
 
+# Researchers credited by name in running text.
+CREDITED = re.compile(
+    r"(?P<name>[A-Z][\w'’-]+)(?P<rest>,?\s+(?:et al\b\.?|and (?:his |her |their )?colleagues\b|"
+    r"dkk\b\.?|dan (?:rekan(?:-rekan)?(?:nya)?|kawan-kawan)\b))"
+)
+
 PROOF_SYSTEM = """You compare sentences of a report with the texts of the sources they cite. You did not write the report. You are given everything the sources say; what is not there is not known.
 
 For every sentence choose one verdict:
@@ -257,6 +263,25 @@ def source_text(source: dict, ledger: list[dict], wanted: set[str], limit: int) 
         return texts + rest
     # What answers may stand at the end of a long text, so take the parts that fit best.
     return texts + (portions(" ".join(rest), wanted, room) or [excerpt(rest[0], wanted, room)])
+
+
+def credited_rightly(unit: Unit, sources: list[dict], language: str = "en") -> str:
+    """The sentence without a researcher's name that none of its sources carries.
+
+    A question or an overview may name a study nobody collected, and a small model then credits
+    its authors with the findings of another one.
+    """
+    cited = [sources[n - 1] for n in unit.sources if 0 < n <= len(sources)]
+    held = " ".join(f"{' '.join(s.get('authors') or [])} {full_text(s)}" for s in cited).casefold()
+    whose = "para peneliti studi itu" if language == "id" else "the study's authors"
+
+    def checked(match: re.Match) -> str:
+        if not cited or match["name"].casefold() in held:
+            return match[0]
+        starts = not MARKERS.sub("", unit.text[: match.start()]).strip(" *_")
+        return whose[0].upper() + whose[1:] if starts else whose
+
+    return CREDITED.sub(checked, unit.text)
 
 
 async def read_units(
@@ -516,7 +541,15 @@ async def proofread(
     """The draft with unsupported text corrected or removed, and a record of what changed."""
     lines = draft.split("\n")
     units = units_of(lines, names)
-    record = {"checked": len(units), "complete": False, "changes": [], "recited": 0}
+    misnamed = []
+    for unit in units:
+        text = credited_rightly(unit, sources, state.get("language", "en"))
+        if text != unit.text:
+            lines[unit.line] = lines[unit.line].replace(unit.text, text, 1)
+            misnamed.append({"was": MARKERS.sub("", unit.text), "now": MARKERS.sub("", text)})
+    if misnamed:
+        draft, units = "\n".join(lines), units_of(lines, names)
+    record = {"checked": len(units), "complete": False, "changes": misnamed, "recited": 0}
     if not units:
         return draft, record
     await notify({"type": "note", "text": "Comparing each sentence with its sources"})
@@ -623,7 +656,7 @@ async def proofread(
         if state.get("language") == "id"
         else "The evidence found does not settle this.",
     )
-    record["changes"] = [
+    record["changes"] = misnamed + [
         {
             "was": MARKERS.sub("", units[i].text),
             "now": MARKERS.sub(

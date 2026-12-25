@@ -41,7 +41,7 @@ class JobRuntime:
         except asyncio.CancelledError:
             async with async_session_maker() as db:
                 await JobRepository(db).update_error(
-                    job_id, "Research interrupted or cancelled. Start a new investigation to retry."
+                    job_id, "Noevra was closed before this investigation finished."
                 )
             await broadcast_event(
                 job_id, {"type": "error", "error": "Research cancelled or interrupted."}

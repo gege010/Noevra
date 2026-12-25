@@ -9,6 +9,7 @@ import pytest
 from src.agents.proofread import (
     Headings,
     Unit,
+    credited_rightly,
     proofread,
     rebuild,
     source_text,
@@ -19,7 +20,7 @@ from src.agents.proofread import (
     usable_correction,
 )
 from src.agents.reading import terms
-from src.agents.references import name_studies
+from src.agents.references import cited_numbers, name_studies
 
 SOURCES = [
     dict(source_id="S-01", title="Trial", passage="Sleep improved by 12.4 minutes near parks."),
@@ -192,6 +193,22 @@ def test_the_end_of_a_long_source_is_shown_when_it_is_what_matters():
         shown = source_text(source, [], wanted, limit)
         assert sum(map(len, shown)) <= limit + 10
         assert limit < 2000 or end in " ".join(shown)
+
+
+@pytest.mark.parametrize(
+    "text,language,expected",
+    [
+        ("Doe et al. found it [2].", "en", "The study's authors found it [2]."),
+        ("It rose, said Doe and colleagues [2].", "en", "It rose, said the study's authors [2]."),
+        ("Doe dkk. menemukannya [2].", "id", "Para peneliti studi itu menemukannya [2]."),
+        ("Doe et al. found it [1].", "en", "Doe et al. found it [1]."),
+        ("Roe et al. said so [1][2].", "en", "Roe et al. said so [1][2]."),
+    ],
+)
+def test_a_finding_is_not_credited_to_researchers_its_source_never_names(text, language, expected):
+    sources = [dict(SOURCES[0], authors=["Jo Doe"]), dict(SOURCES[1], passage="As Roe wrote.")]
+    unit = Unit(text, "sentence", 0, cited_numbers(text))
+    assert credited_rightly(unit, sources, language) == expected
 
 
 def test_a_table_keeps_its_header_until_its_last_row_goes():

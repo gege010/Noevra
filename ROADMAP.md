@@ -8,29 +8,28 @@ The version stays here until the owner approves a new one. Finished work is adde
 
 - **Research.** A loop that returns to search for open questions and reads public full text. A second reading judges every passage, and every sentence of the report is compared with its sources; the method page lists what was changed.
 - **Originals and neighbours.** A web page that retells a study leads to the study itself. Reference lists and later citations of the chosen papers are searched, and claims that carry the answer on one independent source are searched for again. Retracted work is left out, from every index.
-- **Certainty.** Each finding gets a level by GRADE's criteria, set by code from concerns a model must give reasons for. Sources that share data are marked and count once.
+- **Certainty.** Each finding gets a level by GRADE's criteria, set by code from concerns a model must give reasons for. Sources that share data are marked and count once, also when two papers follow the same cohort or a page only probably retells a study.
 - **Questions of fact.** A question one or two documents settle gets three searches and a short answer. Deep research is never shortened.
+- **What was left out.** Each search step lists the papers that were passed over, with the reason.
+- **Continuing.** An investigation stopped by a restart, a time limit or a provider goes on from its last finished step.
+- **Quality set.** `scripts/quality.py` asks a real model five questions with known answers and checks the reports by code.
 - **Follow-up questions.** Ask about a finished report. The answer comes from its sources, opened again, and is checked like the report.
 - **Your own documents.** PDF, text and Markdown files take part in an investigation beside what the search finds.
-- **Current events.** Web searches go to official sites as well as the open web, and pages carry their publication date. PDFs on the web are read.
+- **Current events.** Web searches go to official sites as well as the open web, and pages carry their publication date. PDFs on the web are read, and named by the title they carry.
 - **Sources.** Search keeps to each index's pace. When one does not answer, others fill in and the report says which was missing.
 - **Models.** A Claude or ChatGPT plan through Claude Code or Codex on the same computer, API keys for six providers, or a local endpoint.
 - **Reading and writing.** Each model chooses its papers, reads their methods and results, records how each study was done and revises its own draft. Small or metered models do this in short steps; capable ones read papers nearly whole and write longer, argued reviews.
 - **Interface.** One question field, an editable plan, the evidence map, passage previews, notes, quick search and a library, in light and dark.
 - **Output.** Reports in English and Indonesian; Markdown, PDF and BibTeX built from source records.
 
-Known limits: the model decides whether a passage or sentence holds up, so results vary between runs and a loose summary can still pass. A "supported" mark still deserves a look at its passage. Small models can still mistake a study's comparison group, for example calling a normal diet "calorie restriction"; a capable model is the better choice when the answer matters.
+Known limits: the model decides whether a passage or sentence holds up, so results vary between runs and a loose summary can still pass. A "supported" mark still deserves a look at its passage. Small models can still mistake a study's comparison group, for example calling a normal diet "calorie restriction". They can also present one study as its own confirmation when the study a question names was not found. A capable model is the better choice when the answer matters.
 
 ## Next
 
-- **Check another round at deep depth.** Two live runs with capable models had enough after one round of search, so the return to search is still only tested with a fake model.
-- **Measure research quality.** A fixed set of questions with known answers: contradictory studies, outdated facts, invented citations, instructions hidden in pages, too little evidence.
-- **Notice more shared data.** Shared trials, versions, reference lists and retellings are noticed. Two papers on the same cohort without a trial number are not. A trial a review cites is assumed to be pooled in it, which is not always so.
-- **Trace vaguer retellings.** A page is tied to its study only when exact figures, or author and journal, agree. One that names neither stays unlinked and can still count as a separate source.
-- **Say why a source was left out.** The step log counts the papers considered but gives no reason for those not chosen.
-- **Compare with other research tools.** The same questions, side by side, read against their sources. No such comparison has been run.
-- **Name PDFs by their title.** A PDF from the web whose search result has no title is listed under its address.
-- **Resume after a restart.** An interrupted investigation is marked and must be run again.
+- **Tell a cited trial from a pooled one.** A trial that a review cites counts as part of it. That is not always so, and errs toward fewer independent sources.
+- **Widen the quality set.** Five questions about invented places show whether the rules of evidence hold. They do not measure how well a real literature is covered.
+
+A side-by-side comparison with other research tools was considered and dropped by the owner.
 
 ## Later
 

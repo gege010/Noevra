@@ -200,7 +200,9 @@ async def test_pages_that_refuse_to_open_are_extracted_and_make_room_for_others(
     body = "The rule applies from 2 December 2027 to every high-risk system. " * 40
     extract = AsyncMock(return_value={"https://x.test/2": body})
     monkeypatch.setattr(
-        researcher, "read_page", AsyncMock(side_effect=lambda url: body if url[-1] == "3" else "")
+        researcher,
+        "read_page",
+        AsyncMock(side_effect=lambda url, **_: body if url[-1] == "3" else ""),
     )
     monkeypatch.setattr(researcher, "extract_pages", extract)
     sources[1]["read"] = "full text"  # as a saved report has it, without the text itself

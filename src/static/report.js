@@ -268,6 +268,11 @@ const SHARED = {
   overlap: "Draws on many of the same studies as",
   trial: "Reports the same registered trial as",
   version: "Is another version of",
+  cohort: "Follows the same people as",
+  sibling: "Reports the same study as",
+  likely: "Probably reports the findings of",
+  likely_retold: "Is probably reported by",
+  likely_sibling: "Probably reports the same study as",
 };
 function sharedData(source) {
   const rows = (source.shares || [])

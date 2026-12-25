@@ -10,7 +10,7 @@ import re
 
 import structlog
 
-from src.agents.reading import paper_body, pdf_document, terms
+from src.agents.reading import paper_body, pdf_document, terms, untitled
 from src.agents.tools import crossref_record
 from src.config import get_settings
 
@@ -76,11 +76,10 @@ def as_source(document: dict) -> dict:
     }
 
 
-def _title(meta: str, file_name: str) -> str:
-    meta = " ".join(meta.split())
-    usable = len(meta) > 8 and " " in meta
-    if usable and not re.search(r"microsoft word|untitled|\.(docx?|tex|indd|pdf)\b", meta, re.I):
-        return meta[:300]
+def _title(details: dict, file_name: str) -> str:
+    for stated in (details["title"], details.get("headline", "")):
+        if not untitled(stated):
+            return stated[:300]
     return re.sub(r"[_\s]+", " ", Path(file_name).stem).strip()[:300] or "Untitled document"
 
 
@@ -131,7 +130,7 @@ async def add(file_name: str, body: bytes) -> dict:
     document = {
         "id": document_id,
         "file_name": file_name,
-        "title": record.get("title") or _title(details["title"], file_name),
+        "title": record.get("title") or _title(details, file_name),
         "authors": details["authors"],
         "pages": details["pages"],
         "words": len(text.split()),

@@ -57,14 +57,20 @@ class JobRepository:
         await self._db.commit()
 
     async def update_progress(
-        self, job_id: str, status: str | None, step_logs: list[dict] | None
+        self,
+        job_id: str,
+        status: str | None,
+        step_logs: list[dict] | None,
+        checkpoint: dict | None = None,
     ) -> None:
-        """Save finished steps, so a reopened page shows the run and not a blank."""
+        """Save finished steps, so a reopened page shows the run and a stopped one can go on."""
         values: dict[str, Any] = {}
         if status:
             values["status"] = status
         if step_logs:
             values["step_logs_json"] = step_logs
+        if checkpoint:
+            values["checkpoint_json"] = checkpoint
         if not values:
             return
         await self._db.execute(
@@ -97,6 +103,7 @@ class JobRepository:
             "status": "done",
             "report_markdown": report_markdown,
             "sources_json": sources_json,
+            "checkpoint_json": None,
             "completed_at": datetime.utcnow(),
         }
         if evidence_json is not None:
@@ -131,6 +138,44 @@ class JobRepository:
         )
         await self._db.commit()
 
+    async def checkpoint(self, job_id: str) -> dict | None:
+        """What a stopped investigation had finished, when anything was."""
+        found = await self._db.execute(
+            select(ResearchJob.checkpoint_json).where(ResearchJob.id == job_id)
+        )
+        return found.scalar_one_or_none()
+
+    async def can_resume(self, job_id: str) -> bool:
+        found = await self._db.execute(
+            select(ResearchJob.id).where(
+                ResearchJob.id == job_id,
+                ResearchJob.status == "failed",
+                ResearchJob.checkpoint_json.is_not(None),
+            )
+        )
+        return found.scalar_one_or_none() is not None
+
+    async def reopen(self, job_id: str, provider: str, model: str) -> bool:
+        """Put a stopped investigation back in the queue. Only one request can succeed."""
+        result = await self._db.execute(
+            update(ResearchJob)
+            .where(
+                ResearchJob.id == job_id,
+                ResearchJob.status == "failed",
+                ResearchJob.checkpoint_json.is_not(None),
+            )
+            .values(
+                status="queued",
+                error=None,
+                completed_at=None,
+                resumed_at=datetime.utcnow(),
+                provider=provider,
+                model=model,
+            )
+        )
+        await self._db.commit()
+        return bool(result.rowcount)
+
     async def list_recent(self, limit: int = 25) -> Sequence[ResearchJob]:
         result = await self._db.execute(
             select(ResearchJob).order_by(ResearchJob.created_at.desc()).limit(limit)
@@ -157,7 +202,8 @@ class JobRepository:
             .where(ResearchJob.status.not_in(["done", "failed"]))
             .values(
                 status="failed",
-                error="The server restarted before this research completed. Reconnect your provider and start a new investigation.",
+                error="Noevra was closed before this investigation finished.",
+                completed_at=datetime.utcnow(),
             )
         )
         await self._db.commit()
