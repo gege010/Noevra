@@ -20,6 +20,7 @@ import signal
 import subprocess
 import sys
 
+import structlog
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage, BaseMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
@@ -27,6 +28,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 from src.agents.calls import ResearchError
 from src.config import get_settings
 
+logger = structlog.get_logger()
 CALL_TIMEOUT = 420
 CHECK_TIMEOUT = 25
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/\[\]-]{0,127}")
@@ -238,6 +240,13 @@ async def list_models(provider: str) -> list[dict]:
     ]
 
 
+class Interrupted(ResearchError):
+    """The program stopped for no reason the person could act on, so it is worth another try."""
+
+
+PAUSES = (4, 20)
+
+
 def explain(provider: str, detail: str, status: int | None = None) -> Exception:
     """Turn what the program said into something the researcher can act on."""
     account, text = ACCOUNTS[provider], detail.lower()
@@ -260,7 +269,8 @@ def explain(provider: str, detail: str, status: int | None = None) -> Exception:
         return ResearchError(
             f"The usage limit of your {account.plan} is reached.{again} Wait for it, or choose another model."
         )
-    return ResearchError(f"{account.name} could not finish this step. Try again in a moment.")
+    logger.warning("program_interrupted", provider=provider, status=status)
+    return Interrupted(f"{account.name} could not finish this step. Try again in a moment.")
 
 
 class SubscriptionChatModel(BaseChatModel):
@@ -369,6 +379,14 @@ class SubscriptionChatModel(BaseChatModel):
         return text, {}
 
     async def _agenerate(self, messages: list[BaseMessage], stop=None, run_manager=None, **kwargs):
+        for pause in PAUSES:
+            try:
+                return await self.answer(messages)
+            except Interrupted:
+                await asyncio.sleep(pause)
+        return await self.answer(messages)
+
+    async def answer(self, messages: list[BaseMessage]) -> ChatResult:
         account = ACCOUNTS[self.provider]
         if not allowed():
             raise ResearchError("Plans can only be used when Noevra runs on your own computer.")

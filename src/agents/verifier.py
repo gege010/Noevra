@@ -12,7 +12,8 @@ from pydantic import BaseModel
 
 from src.agents.audit import second_reading
 from src.agents.calls import ResearchError, ask_json
-from src.agents.capacity import Capacity, capacity, time_for_more
+from src.agents.capacity import Capacity, capacity, simple, source_limit, time_for_more
+from src.agents.certainty import count_independent, judge_certainty
 from src.agents.contracts import FollowUp, VerificationOutput
 from src.agents.evidence import (
     UNTRUSTED_DATA,
@@ -24,6 +25,7 @@ from src.agents.evidence import (
     validate_claim,
 )
 from src.agents.llm_factory import create_llm
+from src.agents.origins import independent, prefer_originals
 from src.agents.reading import excerpt, terms
 from src.agents.state import AgentState
 
@@ -44,7 +46,8 @@ Rules:
 5. If a source bears on a claim already in the ledger, reuse that claim_id and add the new passage instead of writing a second claim.
 6. Prefer claims that several sources bear on. Ignore sources that are off topic.
 7. Say when a dated fact holds, using the source's date. When a newer source here replaces an older rule, figure or plan, claim the newer state and mark the older claim "stale". A proposal is not yet a rule. When the question is about the latest or present state, your first claim gives the most recent figure or state in these sources with its date. Look in the source with the newest date, its title and first lines included, and never offer an older figure as the latest.
-8. "unverified" means the text only hints at it. "stale" means newer evidence replaces it."""
+8. "unverified" means the text only hints at it. "stale" means newer evidence replaces it.
+9. A source with "retells" is a page about that other source. Take the finding, its figures and its publication date from the study itself, and use the page only for what it alone adds."""
 
 
 VERIFIER_WIDE = """
@@ -80,6 +83,7 @@ def source_view(source: dict, wanted: set[str], room: Capacity, level: int) -> d
         "title": source.get("title", "")[:200],
         "date": dated(source),
         "lane": source.get("lane", "primary"),
+        **({"retells": source["original"]} if source.get("original") else {}),
         "text": texts,
     }
 
@@ -280,6 +284,9 @@ async def verifier_node(state: AgentState) -> dict:
     pending = [s for s in sources if s["source_id"] not in checked]
     # A title alone can never support a claim, so do not spend model calls on it.
     pending = [s for s in pending if has_text(s)] or pending[: room.batch_sources]
+    # A page that retells a study is read beside it.
+    place = {source["source_id"]: n for n, source in enumerate(pending)}
+    pending.sort(key=lambda s: place.get(s.get("original"), place[s["source_id"]]))
     batches = in_batches(pending, room)
 
     follow_ups, contradictions, read, failure = [], [], [], None
@@ -367,22 +374,41 @@ Return only this JSON, with at most {room.claims} claims:
     reread = False
     if read and not failure:
         ledger, reread = await second_reading(state, ledger, sources, today)
+    prefer_originals(ledger, sources)
+    count_independent(ledger, sources)
     covered = coverage(questions, ledger)
     open_questions = {i for i, row in enumerate(covered, 1) if row["status"] == "open"}
     # One study is an answer, not yet a finding that holds from more than one direction.
-    thin = thin_questions(covered, ledger) if room.wide else set()
+    brief, deep = simple(state), state.get("depth") == "deep"
+    thin = thin_questions(covered, ledger, sources) if (room.wide or deep) and not brief else set()
+    lone = [
+        claim
+        for claim in ledger
+        if (room.wide or deep)
+        and not brief
+        and claim["status"] in ("supported", "contested")
+        and claim["question"]
+        and claim["independent"] < 2
+    ]
     rounds = min(ROUNDS.get(state.get("depth", "standard"), 2), state.get("max_iterations", 1))
     next_searches = []
     if (
         read
         and not failure
-        and (open_questions or thin)
+        and (open_questions or lone)
         and time_for_more(state, 0.45)
         and state.get("current_iteration", 0) < rounds
         and (state.get("include_academic", True) or state.get("include_web", True))
-        and len(sources) < state.get("sources_limit", 20) + len(state.get("documents") or [])
+        and len(sources) < source_limit({**state, "sources": sources})
     ):
+        if lone:
+            checks = await corroborate(state, lone, sources)
+            follow_ups = checks + follow_ups
+            thin = thin | {check["question"] for check in checks}
         next_searches = plan_follow_ups(state, questions, open_questions, follow_ups, thin)
+    graded = True
+    if read and not failure and not next_searches and not brief:
+        graded = await judge_certainty(state, ledger, sources)
 
     unverified = [c for c in ledger if c["status"] == "unverified"]
     contested = [c for c in ledger if c["status"] == "contested"]
@@ -413,9 +439,10 @@ Return only this JSON, with at most {room.claims} claims:
                 "title": "Checked claims against passages",
                 "detail": f"{supported} supported, {len(contested)} contested, {len(unverified)} unverified. Evidence reaches {settled} of {len(questions)} sub-questions."
                 + ("" if reread else " The second reading of each claim did not finish.")
+                + ("" if graded else " The certainty of some claims was not judged.")
                 + (
-                    " Searching again for what is open or rests on one study."
-                    if next_searches and thin
+                    " Searching again for what is open or rests on one independent source."
+                    if next_searches and lone
                     else " Searching again for the rest."
                     if next_searches
                     else ""
@@ -429,20 +456,86 @@ Return only this JSON, with at most {room.claims} claims:
     }
 
 
-def thin_questions(covered: list[dict], ledger: list[dict]) -> set[int]:
-    """Sub-questions that only one source answers."""
+def thin_questions(covered: list[dict], ledger: list[dict], sources: list[dict]) -> set[int]:
+    """Sub-questions with an answer, but none that two independent sources give."""
     by_id = {claim["claim_id"]: claim for claim in ledger}
     result = set()
     for number, row in enumerate(covered, 1):
-        behind = {
-            entry.get("source_id")
+        behind = [
+            independent(
+                {
+                    entry["source_id"]
+                    for entry in by_id[claim_id]["evidence"]
+                    if entry.get("stance") in ("supports", "weakens")
+                },
+                sources,
+            )
             for claim_id in row["claim_ids"]
-            for entry in by_id[claim_id]["evidence"]
-            if entry.get("stance") in ("supports", "weakens")
-        }
-        if len(behind) == 1:
+        ]
+        if behind and max(behind) < 2:
             result.add(number)
     return result
+
+
+CORROBORATE_SYSTEM = """You decide what a careful researcher should check next. Each claim below rests on one independent source.
+
+Choose the claims that carry the answer: if one were wrong, the conclusion would change. Leave out side findings, official records that no second source could confirm better, and claims that a large review already settles. An empty list is right when nothing important is left to check.
+For each, give a search of 3 to 7 plain English keywords that would find other evidence on the same point: another trial, a newer review, a different dataset, or work that disagrees. Describe the finding's subject, not the paper already held."""
+
+
+class Check(BaseModel):
+    claim: str
+    search_query: str = ""
+    target_engine: str = "openalex"
+
+
+class Checks(BaseModel):
+    checks: list[Check]
+
+
+async def corroborate(state: AgentState, lone: list[dict], sources: list[dict]) -> list[dict]:
+    """Searches for a second, independent source behind the claims that matter most."""
+    by_id = {source["source_id"]: source for source in sources}
+    rows = [
+        {
+            "claim": claim["claim_id"],
+            "text": claim["claim"],
+            "rests_on": [
+                by_id[name].get("title", "")[:160]
+                for name in dict.fromkeys(entry["source_id"] for entry in claim["evidence"])
+                if name in by_id
+            ],
+        }
+        for claim in lone[:40]
+    ]
+    numbers = {claim["claim_id"]: claim["question"] for claim in lone}
+    try:
+        answer = await ask_json(
+            create_llm,
+            state,
+            CORROBORATE_SYSTEM + UNTRUSTED_DATA,
+            f"""Question: {state["query"]}
+
+Claims:
+{json.dumps(rows, ensure_ascii=False)}
+
+Choose at most 3. Return only this JSON:
+{{"checks": [{{"claim": "{rows[0]["claim"]}", "search_query": "keywords", "target_engine": "openalex | pubmed | arxiv | crossref | web"}}]}}""",
+            Checks,
+            max_tokens=800,
+        )
+    except Exception as exc:
+        logger.warning("corroboration_not_planned", error_type=type(exc).__name__)
+        return []
+    return [
+        {
+            "question": numbers[check.claim],
+            "search_query": check.search_query,
+            "target_engine": check.target_engine,
+        }
+        for check in answer.checks[:3]
+        if check.claim in numbers
+    ]
 
 
 def plan_follow_ups(

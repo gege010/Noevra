@@ -77,7 +77,9 @@ def test_one_source_is_a_thin_answer():
         return dict(claim_id=name, evidence=[dict(source_id=i, stance="supports") for i in ids])
 
     covered = [dict(claim_ids=["C-01"]), dict(claim_ids=["C-02"]), dict(claim_ids=[])]
-    assert thin_questions(covered, [claim("C-01", "S-01"), claim("C-02", "S-01", "S-02")]) == {1}
+    assert thin_questions(covered, [claim("C-01", "S-01"), claim("C-02", "S-01", "S-02")], []) == {
+        1
+    }
 
 
 @pytest.mark.asyncio

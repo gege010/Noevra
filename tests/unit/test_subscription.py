@@ -33,6 +33,7 @@ async def answer(provider, out, err="", model="some-model"):
     with (
         patch.object(subscription, "find_program", return_value=["program"]),
         patch.object(subscription, "run", ran),
+        patch.object(subscription, "PAUSES", ()),
     ):
         reply = await ask(create_llm, dict(provider=provider, model=model), "Rules", "Question é")
     return reply.content, ran.call_args.args
@@ -174,3 +175,18 @@ async def test_a_server_for_others_never_spends_the_owners_plan():
         assert not subscription.available("claude_code")
         with pytest.raises(ResearchError, match="own computer"):
             await answer("codex", codex({"type": "agent_message", "text": "x"}))
+
+
+@pytest.mark.asyncio
+async def test_a_brief_interruption_is_tried_again(monkeypatch):
+    broken = json.dumps(
+        {"type": "result", "is_error": True, "result": "x", "api_error_status": 529}
+    )
+    good = json.dumps({"type": "result", "result": "fine"})
+    program = AsyncMock(side_effect=[(1, broken, ""), (0, good, "")])
+    monkeypatch.setattr(subscription, "PAUSES", (0, 0))
+    monkeypatch.setattr(subscription, "find_program", lambda _provider: ["claude"])
+    monkeypatch.setattr(subscription, "allowed", lambda: True)
+    monkeypatch.setattr(subscription, "run", program)
+    answer = await subscription.create("claude_code", "sonnet").ainvoke("hello")
+    assert answer.content == "fine" and program.await_count == 2

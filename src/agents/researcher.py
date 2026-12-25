@@ -10,10 +10,16 @@ import json
 import structlog
 
 from src.agents.calls import ResearchError, ask_json
-from src.agents.capacity import Capacity, capacity
+from src.agents.capacity import Capacity, capacity, simple, source_limit, time_for_more
 from src.agents.contracts import Selection
 from src.agents.evidence import UNTRUSTED_DATA, dated, has_text
 from src.agents.llm_factory import create_llm
+from src.agents.origins import (
+    leads,
+    relate,
+    trace_originals,
+    without_retracted,
+)
 from src.agents.reading import portions, read_page, terms
 from src.agents.state import AgentState
 from src.services import document_service
@@ -165,7 +171,12 @@ Judge each by its title and abstract:
 Leaving out weak or off-topic papers is better than filling the list."""
 
 
-async def choose(state: AgentState, found: list[tuple[dict, dict]], limit: int) -> list:
+async def choose(
+    state: AgentState,
+    found: list[tuple[dict, dict]],
+    limit: int,
+    held: list[dict] | tuple = (),
+) -> list:
     """Let the model pick what to read. Without an answer the ranking by words stands."""
     room = capacity(state)
     offered = found[: room.offered]
@@ -190,6 +201,7 @@ async def choose(state: AgentState, found: list[tuple[dict, dict]], limit: int) 
 Sub-questions: {json.dumps(questions, ensure_ascii=False)}
 Today: {date.today().isoformat()}
 {f"The researcher asked: {state['guidance']}" if state.get("guidance") else ""}
+{f"Already chosen: {json.dumps([s.get('title', '')[:160] for s in held], ensure_ascii=False)}. The list below is what these papers cite and what cites them. Choose only work that adds something: a pivotal original study, a newer or larger one, or one that disagrees." if held else ""}
 
 Papers and pages:
 {json.dumps(rows, ensure_ascii=False)}
@@ -205,7 +217,7 @@ Choose at most {limit}, most useful first. Return only this JSON:
         return found[:limit]
     kept = [offered[n - 1] for n in dict.fromkeys(answer.keep) if 0 < n <= len(offered)]
     # A later round may find nothing worth adding, but the first needs something to read.
-    return kept[:limit] or ([] if state.get("sources") else found[:limit])
+    return kept[:limit] or ([] if state.get("sources") or held else found[:limit])
 
 
 async def researcher_node(state: AgentState) -> dict:
@@ -216,18 +228,20 @@ async def researcher_node(state: AgentState) -> dict:
     depth = state.get("depth", "standard")
     room = capacity(state)
     per_search = room.per_search.get(depth, 6)
-    limit = state.get("sources_limit", 20)
+    limit, brief = source_limit(state), simple(state)
     if depth == "quick":
-        limit = min(limit, 14 if room.wide else 8)
+        extra = limit - state.get("sources_limit", 20)
+        limit = min(limit, (14 if room.wide else 8) + max(extra, 0))
     first_round = not state.get("current_iteration", 0)
     own = own_documents(state) if first_round else []
-    # The person's own files come on top of what the searches may collect.
-    limit += len(state.get("documents") or [])
     seen_dois |= {source["doi"].casefold() for source in own if source["doi"]}
     seen_titles |= {source["title"].casefold().strip() for source in own}
     # Keep room to act on what the first round fails to settle.
-    may_return = state.get("max_iterations", 1) > 1 and depth != "quick"
-    budget = round(limit * 0.7) if first_round and may_return and limit >= 10 else limit
+    may_return = state.get("max_iterations", 1) > 1 and depth != "quick" and not brief
+    chasing = first_round and may_return and limit >= 10
+    # Part of that room goes to the reference lists of what the searches found.
+    budget = round(limit * 0.6) if chasing else limit
+    chased_room = round(limit * 0.2) if chasing and state.get("include_academic", True) else 0
 
     engines = {
         "openalex": openalex_search,
@@ -306,31 +320,56 @@ async def researcher_node(state: AgentState) -> dict:
     relevant = [pair for pair in ranked if on_subject(pair[1], subject)]
     strays = [pair for pair in ranked if not on_subject(pair[1], subject)]
     ranked = relevant if len(relevant) >= ENOUGH and not room.wide else relevant + strays
-    fresh = []
-    for task, result in ranked:
-        url, doi = result.get("url", ""), (result.get("doi") or "").casefold()
-        title = result.get("title", "").casefold().strip()
-        if url in seen_urls or (doi and doi in seen_dois) or (title and title in seen_titles):
-            continue
-        seen_urls.add(url)
-        seen_dois.add(doi)
-        seen_titles.add(title)
-        fresh.append((task, result))
+
+    def unseen(pairs: list[tuple[dict, dict]]) -> list[tuple[dict, dict]]:
+        rows = []
+        for task, result in pairs:
+            url, doi = result.get("url", ""), (result.get("doi") or "").casefold()
+            title = result.get("title", "").casefold().strip()
+            if url in seen_urls or (doi and doi in seen_dois) or (title and title in seen_titles):
+                continue
+            seen_urls.add(url)
+            seen_dois.add(doi)
+            seen_titles.add(title)
+            rows.append((task, result))
+        return rows
+
+    fresh = unseen(ranked)
     space = max(0, budget - len(existing) - len(own))
     chosen = await choose(state, fresh, space) if fresh and space else []
     chosen = [({"lane": "primary"}, source) for source in own] + chosen
-    today = date.today().isoformat()
-    added = [
-        {
-            **result,
-            "source_id": f"S-{number:02d}",
-            "accessed_at": today,
-            "lane": task.get("lane", "primary"),
-            "passage": result.get("passage") or result.get("snippet", ""),
-        }
-        for number, (task, result) in enumerate(chosen, len(existing) + 1)
-    ]
-    sources = existing + added
+    today, retracted, sources = date.today().isoformat(), [], list(existing)
+    looking_for = f"{state['query']} {' '.join(task.get('search_query', '') for task in tasks)}"
+
+    async def admit(pairs: list[tuple[dict, dict]], pages: int, **marks) -> tuple[list[dict], int]:
+        """Number the sources that still stand and open their text."""
+        records = [
+            {
+                **result,
+                "accessed_at": today,
+                "lane": task.get("lane", "primary"),
+                "passage": result.get("passage") or result.get("snippet", ""),
+                **marks,
+            }
+            for task, result in pairs
+        ]
+        kept, gone = await without_retracted(records)
+        retracted.extend(gone)
+        for number, source in enumerate(kept, len(sources) + 1):
+            source["source_id"] = f"S-{number:02d}"
+        sources.extend(kept)
+        return kept, await read_sources(kept, looking_for, pages, room)
+
+    async def chase(papers: list[dict]) -> list[tuple[dict, dict]]:
+        """Follow the chosen papers to what they cite and what cites them."""
+        query = " ".join(sorted(subject)[:6]) or state["query"]
+        found = await leads(papers, subject, query)
+        pairs = [({"lane": "independent"}, work) for work in found]
+        pairs = unseen([pair for pair in pairs if on_subject(pair[1], subject)])
+        return await choose(state, pairs, chased_room, papers) if pairs else []
+
+    pages = room.pages.get(depth, 6)
+    added, opened = await admit(chosen, pages)
     if not sources:
         if trouble and not answered:
             raise ResearchError(
@@ -339,12 +378,26 @@ async def researcher_node(state: AgentState) -> dict:
         raise ResearchError(
             "No usable sources were retrieved. Reword the question, or allow more source types."
         )
-    opened = await read_sources(
-        added,
-        f"{state['query']} {' '.join(task.get('search_query', '') for task in tasks)}",
-        room.pages.get(depth, 6),
-        room,
-    )
+    chased, traced = [], []
+    if chased_room and time_for_more(state, 0.3):
+        chased, more = await admit(await chase(added), chased_room, found_through="references")
+        added, opened = added + chased, opened + more
+    if academic and not brief and added:
+        originals = await trace_originals(state, added, sources)
+        traced, more = await admit(
+            [({"lane": "primary"}, study) for study in originals], len(originals), traced=True
+        )
+        added, opened = added + traced, opened + more
+    # A page points to its study by address until the study has a number.
+    numbered = {source["url"]: source["source_id"] for source in sources}
+    names, withdrawn = set(numbered.values()), {source.get("url") for source in retracted}
+    for source in sources:
+        if source.get("original") and source["original"] not in names:
+            if source["original"] in withdrawn:
+                # A page that retells a retracted study can support nothing.
+                source |= {"passage": "", "snippet": "", "excerpts": [], "retells_retracted": True}
+            source["original"] = numbered.get(source["original"], "")
+    relate(sources)
     round_number = state.get("current_iteration", 0) + 1
     logger.info(
         "researcher_completed", job_id=state.get("job_id"), new=len(added), total=len(sources)
@@ -363,9 +416,15 @@ async def researcher_node(state: AgentState) -> dict:
                 + (f", chosen from {len(fresh)}" if len(fresh) > len(added) else "")
                 + (f", and {len(own)} of your own documents" if own else "")
                 + f"; {opened} opened in full text."
+                + (f" {len(chased)} came from reference lists and later citations." * bool(chased))
+                + (f" {len(traced)} are the original studies behind web pages." * bool(traced))
+                + (f" {len(retracted)} left out because they were retracted." * bool(retracted))
                 + trouble_note(trouble, answered),
                 "round": round_number,
                 "search_calls": len(requests),
+                "retracted": [
+                    {"title": s.get("title", ""), "url": s.get("url", "")} for s in retracted
+                ],
                 "unanswered": {ENGINE_NAMES[engine]: count for engine, count in trouble.items()},
                 "vectors": [] if first_round else tasks,
                 "sources": [
@@ -375,6 +434,7 @@ async def researcher_node(state: AgentState) -> dict:
                         "lane": s.get("lane", "primary"),
                         "source_type": s.get("source_type", "web"),
                         "read": s.get("read", "excerpt"),
+                        "found_through": "original" if s.get("traced") else s.get("found_through"),
                     }
                     for s in added
                 ],

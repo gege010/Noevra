@@ -442,6 +442,10 @@ th { border-bottom-color: var(--edge); font-weight: 700; }
 .passage .source-link { font-weight: 600; color: var(--ink); }
 .passage .source-link:hover { color: var(--accent); }
 .caveat { color: var(--muted); padding-left: 1.75rem; }
+.certainty { padding-left: 1.75rem; margin-bottom: 0.75rem; color: var(--muted); }
+.certainty p { margin-bottom: 0.25rem; color: var(--ink); }
+:is(.certainty ul, .shares) { margin: 0; padding-left: 1.1rem; }
+:is(.certainty, .shares) li { margin-bottom: 0.25rem; }
 .claim-status { display: flex; gap: 0.75rem; font-weight: 600; color: var(--muted); margin-bottom: 0.2rem; }
 .claim-status + h2 { padding-left: 1.75rem; margin-bottom: 0.4rem; }
 .note-field { margin-top: 1.5rem; padding-top: 1.25rem; border-top: 1px solid var(--line); }
