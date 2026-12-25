@@ -61,6 +61,13 @@ class ResearchContract(BaseModel):
     scope: str = Field(default="", max_length=3000)
     must_resolve: list[Annotated[str, Field(min_length=1, max_length=500)]] = Field(max_length=12)
     stop_when: str = Field(default="", max_length=3000)
+    # "fact": one or two authoritative documents settle it. "evidence": studies must be weighed.
+    kind: Literal["fact", "evidence"] = "evidence"
+
+    @field_validator("kind", mode="before")
+    @classmethod
+    def read_kind(cls, value):
+        return "fact" if str(value).strip().lower() == "fact" else "evidence"
 
 
 class ResearchPlan(BaseModel):

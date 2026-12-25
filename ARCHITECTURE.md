@@ -17,8 +17,10 @@ planner -> researcher -> verifier -> second reading -+-> writer* -> reviewer -> 
 | --- | --- | --- |
 | Plan | `planner.py` | Splits the question into sub-questions and searches across three lanes. Uses the person's edited plan when there is one. |
 | Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, merges duplicates and opens public full text: web pages, PDFs and PubMed Central. The person's own documents join in the first round, on top of the source budget. |
+| Trace | `origins.py` | Works inside the search step. Checks every DOI with Crossref, which carries the Retraction Watch list, and leaves retracted work out. In the first round of standard and deep research it follows the chosen papers to what they cite and what cites them. It finds the study behind a web page: a model names the study, and code accepts a paper only when figures, or author and journal, agree with the page. It then marks sources that share data. |
 | Check | `verifier.py`, `evidence.py` | Proposes claims with quotes. Code then finds each quote in the source, drops the ones it cannot find and decides the status. Wide connections read batches at the same time; claims two batches both made are then merged. |
 | Second reading | `audit.py` | A separate call sees only a claim, a passage and the sentence it was cut from. It names what each compares, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that, also for claims the first reading left unverified despite an exact passage. |
+| Certainty | `certainty.py` | Runs once, before writing. A model names the design and GRADE concerns of each finding, each with a reason; code computes the level. A rating the authors give in their own quoted words comes before the model's concerns. A single study, or one read only as an abstract, never rates high. If the call fails, findings carry no level and the step log says so. |
 | Write | `writer.py`, `references.py` | Writes from the ledger. Markers and the reference list are built from source records. |
 | Compare | `proofread.py` | A separate call compares each sentence with the texts of its sources. Code removes what they do not state, accepts a correction only if its figures stood in the sentence or in a passage behind a checked claim, and it passes the same reading, and repairs citations. A sentence whose opening one was removed gets its subject named, if the sources state it that way. An emptied section is refilled from supported claims. If the comparison fails, the draft stays and the report says so. |
 | Review | `reviewer.py` | Accepts, asks for a redraft, or sends named gaps back to search. |
@@ -27,6 +29,12 @@ planner -> researcher -> verifier -> second reading -+-> writer* -> reviewer -> 
 For questions about rules, dates or events the planner names the sites of the bodies responsible. Tavily is then asked twice, once for those sites alone, and the two lists alternate: in one mixed search, commercial pages crowd out the official ones. Web sources carry their publication date. A web page that does not open directly is requested through Tavily's extraction, and one that stays shut gives its place to the next. From a long text, `portions` keeps the parts that hold the question's rarer words.
 
 `tools.py` sends every index request through `_get`, which keeps that index's pace, retries a brief refusal and rests an index that asks for a long pause. An index that does not answer raises `SearchUnavailable`, which is never treated as "nothing found": the researcher asks others and records it as `unanswered` in the step log.
+
+Two things may add to the source budget without spending it: the person's own documents, and up to three originals per round. In standard and deep research the first round takes 60% of the budget by search and up to 20% from reference lists; the rest waits for the second round.
+
+The planner says whether a question is one of fact (`contract.kind`). Then, except at deep depth, `capacity.simple` holds the run to three searches, six sources and a short answer, without tracing or certainty levels.
+
+OpenAlex looks up works by DOI and finds what cites them; Europe PMC does so when OpenAlex does not answer, for the life sciences only.
 
 \* The writer step also compares its draft with the sources before anyone reviews it.
 
@@ -41,11 +49,11 @@ Every model takes the same steps: it plans, chooses its papers from titles and a
 | Text kept of an opened paper | 6,000 characters | 24,000 characters |
 | Papers read in one call | A few, up to 10,000 characters | Up to 6, up to 75,000 characters |
 | Guidance | Short steps (`*_STEPS`) | A specialist's brief (`*_WIDE`) |
-| Another round starts when | A sub-question is open | A sub-question is open or rests on one source |
+| Another round starts when | A sub-question is open; at deep depth also when a claim that carries the answer has one independent source | A sub-question is open, or a claim that carries the answer has one independent source |
 
 A long paper is cut to its opening, where the methods stand, and the parts nearest the question that carry figures. Study details pass through `evidence.locate` like any quote. The reviewer is told which established findings the draft never cites. No profile relaxes a rule about evidence.
 
-Claude Code and Codex are asked for more thought when writing and at deep depth. Deep research may take twice `RESEARCH_TIMEOUT_SECONDS`; no new round starts after 45% of the time, and no redraft after 70%. If time still runs out, the last complete draft is kept and marked.
+Claude Code and Codex are asked for more thought when writing and at deep depth. Deep research may take twice `RESEARCH_TIMEOUT_SECONDS`; no new round starts after 45% of the time, and no redraft after 65%. If time still runs out, the last complete draft is kept and marked.
 
 `REVISION_MAX` can lower the redrafts. Every model call goes through `calls.py`, which waits out rate limits, shortens prompts that are too long and repairs invalid JSON once.
 
@@ -63,6 +71,7 @@ Claude Code and Codex are asked for more thought when writing and at deep depth.
 | `src/services/research_service.py` | Execute the research graph and coordinate durable status/results with transient events. Graph imports are deferred until work starts. |
 | `src/agents/` | The research loop above. `llm_factory.py` is the only place that constructs a provider client. |
 | `src/agents/capacity.py` | How much each connection can read, check and write at once, and how long a run may take. The only place for limits that depend on the model. |
+| `src/agents/origins.py`, `certainty.py` | Which sources share data, which page retells which study, and how sure a finding is. Models name candidates and concerns; these modules decide. |
 | `src/agents/subscription.py` | Claude and ChatGPT plans. Runs the installed Claude Code or Codex once per model call, with no tools, no project files and no API keys in its environment, and turns its errors into advice. Codex answers made with a tool are discarded. Off in production. |
 | `src/services/document_service.py` | The person's own PDF, text and Markdown files. Keeps their text, not the file, under `data/documents/`, named by content, and deletes it with the last investigation that used it. |
 | `src/services/report_service.py`, `bibliography.py` | Typeset the PDF and write BibTeX from source records. |

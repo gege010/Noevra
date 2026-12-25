@@ -8,7 +8,7 @@ import re
 import structlog
 
 from src.agents.calls import ResearchError, ask_json
-from src.agents.capacity import capacity
+from src.agents.capacity import FACT_SEARCHES, capacity, simple
 from src.agents.contracts import ResearchPlan
 from src.agents.llm_factory import create_llm
 from src.agents.reading import terms
@@ -33,6 +33,10 @@ Choose an engine for each search:
 - "web": official statistics, standards, policy documents, product documentation and recent events.
 
 A question about a rule, a date, a price, a product or an event is answered by documents and recent reports, not by papers. Use "web" for most of its searches and put the current year in at least one. For a "web" search, name in "sites" up to three domains of the bodies that decide, publish or measure the matter, such as eur-lex.europa.eu, who.int or a national statistics office. Leave "sites" empty when you are not sure of the domain.
+
+Say what kind of question it is:
+- "fact": one or two authoritative documents settle it, such as a rate, a date, a rule in force, a definition or who holds an office. Nobody needs to weigh studies.
+- "evidence": everything else, such as whether something works, how large an effect is, why something happens, or which of two options is better.
 
 Write search queries as 3 to 7 plain keywords, always in English because the indexes are.
 Never use quotation marks, AND/OR operators or full sentences: they return nothing."""
@@ -93,11 +97,13 @@ Write titles, questions and scope in: {"Bahasa Indonesia" if state.get("language
 
 Plan exactly {count} searches, with at least one in each lane.
 Name 2 to {4 if state.get("depth") != "deep" else 5} sub-questions that together answer the question. Each must be answerable from published evidence.
+{"" if state.get("depth") == "deep" else f'For a "fact", plan exactly {FACT_SEARCHES} searches instead: the official document, a second body or report that confirms it, and any later change or exception. Name 1 or 2 sub-questions, no wider than what was asked.'}
 
 Return only this JSON:
 {{
   "contract": {{
     "question": "the question, restated precisely",
+    "kind": "fact | evidence",
     "as_of": "{today}",
     "scope": "one sentence: what is covered and what is left out",
     "must_resolve": ["sub-question", "sub-question"]
@@ -122,11 +128,21 @@ Return only this JSON:
         except Exception as exc:
             logger.error("planner_structured_output_failed", error_type=type(exc).__name__)
             vectors = fallback_vectors(state, count)
+        if simple({**state, "contract": contract}):
+            contract["must_resolve"] = contract["must_resolve"][:2]
+            # One search from each lane.
+            vectors = list({v["lane"]: v for v in reversed(vectors)}.values())[::-1]
         missing = {"primary", "independent", "counter"} - {v["lane"] for v in vectors}
         vectors += [
             v for v in fallback_vectors(state, 3) if v["lane"] in missing and len(vectors) < 12
         ]
-    contract = {"scope": "", **contract, "question": state["query"], "as_of": today}
+    contract = {
+        "scope": "",
+        "kind": "evidence",
+        **contract,
+        "question": state["query"],
+        "as_of": today,
+    }
     contract["must_resolve"] = contract.get("must_resolve") or [state["query"]]
 
     lanes = {v["lane"] for v in vectors}

@@ -238,11 +238,47 @@ function sourceDetail(index) {
     uses.length
       ? `<h3>What it was used for</h3>${uses.map(({ claim, n, entries }) => `<div class="use"><button class="claim-link" type="button" data-claim-index="${n}">${statusMark(claim.status)}<span>${esc(claim.claim)}</span></button>${entries.map((e) => passage(e, false)).join("")}</div>`).join("")}`
       : `<p>No checked claim quotes this source.</p>${text ? `<figure class="passage">${STATION}<blockquote>${esc(text.slice(0, 900))}${text.length > 900 ? "…" : ""}</blockquote></figure>` : ""}`
-  }${noteField("source-" + index)}`;
+  }${sharedData(source)}${noteField("source-" + index)}`;
+}
+/* How sure a finding is, and what holds it back. */
+const DESIGNS = {
+  randomised: "Rests on randomised evidence",
+  observational: "Rests on observational evidence",
+  experiment: "Rests on controlled experiments",
+  opinion: "Rests on opinion or an overview",
+};
+const standing = (claim) =>
+  `<span>${statusName(claim.status)}${claim.certainty?.level ? `, ${esc(claim.certainty.level)} certainty` : ""}</span>`;
+function certainty(claim) {
+  const judged = claim.certainty || {};
+  if (!["supported", "contested"].includes(claim.status) || !claim.independent) return "";
+  const design = judged.design === "record" ? "An official record or stated fact" : DESIGNS[judged.design];
+  const basis = `${design ? `${design}, from` : "Rests on"} ${plural(claim.independent, "independent source")}.`;
+  const reasons = [
+    ...(judged.concerns || []).map((c) => `${c.domain[0].toUpperCase()}${c.domain.slice(1)}: ${c.why}`),
+    ...(judged.limits || []),
+  ];
+  return `<div class="certainty"><p>${basis}</p>${reasons.length ? `<ul>${reasons.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>` : ""}</div>`;
+}
+const SHARED = {
+  retells: "Retells",
+  retold: "Is retold by",
+  included: "Is cited, and probably pooled, by",
+  pools: "Cites, and probably pools,",
+  overlap: "Draws on many of the same studies as",
+  trial: "Reports the same registered trial as",
+  version: "Is another version of",
+};
+function sharedData(source) {
+  const rows = (source.shares || [])
+    .map((row) => ({ how: SHARED[row.how], index: sourceIndex(row.source_id) }))
+    .filter((row) => row.how && state.report.sources[row.index]);
+  if (!rows.length) return "";
+  return `<h3>Shares its data</h3><ul class="shares">${rows.map(({ how, index }) => `<li>${how} <button class="source-link" type="button" data-source-index="${index}">${esc(state.report.sources[index].title)} [${index + 1}]</button></li>`).join("")}</ul>`;
 }
 function claimDetail(index) {
   const claim = claims()[index];
-  return `<p class="claim-status">${statusMark(claim.status)}${statusName(claim.status)}</p><h2 tabindex="-1">${esc(claim.claim)}</h2>${claimBody(claim)}${noteField("claim-" + index)}`;
+  return `<p class="claim-status">${statusMark(claim.status)}${standing(claim)}</p><h2 tabindex="-1">${esc(claim.claim)}</h2>${claimBody(claim)}${noteField("claim-" + index)}`;
 }
 function claimBody(claim) {
   const rank = (stance) => (["supports", "weakens"].indexOf(stance) + 3) % 3;
@@ -250,7 +286,7 @@ function claimBody(claim) {
     (a, b) => rank(a.stance) - rank(b.stance),
   );
   const caveat = claim.methodological_caveats || claim.reason;
-  return `${evidence.length ? `<div class="sightings">${evidence.map((e) => passage(e)).join("")}</div>` : "<p class=\"caveat\">No passage in the collected sources could be matched to this claim.</p>"}${caveat ? `<p class="caveat">${esc(caveat)}</p>` : ""}`;
+  return `${evidence.length ? `<div class="sightings">${evidence.map((e) => passage(e)).join("")}</div>` : "<p class=\"caveat\">No passage in the collected sources could be matched to this claim.</p>"}${certainty(claim)}${caveat ? `<p class="caveat">${esc(caveat)}</p>` : ""}`;
 }
 function overview() {
   const items = coverage();
@@ -315,7 +351,7 @@ function renderEvidence() {
     return;
   }
   const card = ({ claim, index }) =>
-    `<article class="claim-card" data-claim-card="${index}" tabindex="-1"><p class="claim-status">${statusMark(claim.status)}${statusName(claim.status)}</p><h3>${esc(claim.claim)}</h3>${claimBody(claim)}<button class="text-button" type="button" data-claim-index="${index}">Add a note</button></article>`;
+    `<article class="claim-card" data-claim-card="${index}" tabindex="-1"><p class="claim-status">${statusMark(claim.status)}${standing(claim)}</p><h3>${esc(claim.claim)}</h3>${claimBody(claim)}<button class="text-button" type="button" data-claim-index="${index}">Add a note</button></article>`;
   const placed = new Set();
   const groups = coverage().map((item) => {
     const rows = shown.filter(({ claim }) => !placed.has(claim.claim_id) && item.claim_ids?.includes(claim.claim_id));

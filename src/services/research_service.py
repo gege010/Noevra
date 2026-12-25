@@ -284,7 +284,7 @@ class ResearchService:
 
             # The papers' text served its purpose; the passages that count are in the ledger.
             sources_json = [
-                {key: value for key, value in source.items() if key != "excerpts"}
+                {key: value for key, value in source.items() if key not in ("excerpts", "cites")}
                 for source in raw_sources
                 if isinstance(source, dict)
             ]

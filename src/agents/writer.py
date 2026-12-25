@@ -8,7 +8,7 @@ import re
 import structlog
 
 from src.agents.calls import ResearchError, ask, message_text, truncated
-from src.agents.capacity import capacity, effort
+from src.agents.capacity import FACT_LENGTH, capacity, effort, simple
 from src.agents.evidence import UNTRUSTED_DATA, dated
 from src.agents.llm_factory import create_llm
 from src.agents.proofread import Headings, proofread, summary
@@ -36,7 +36,9 @@ Rules:
 5. Say plainly what the evidence does not settle. An unverified or stale claim is not a finding: never report it, cite it or give its numbers, and mention its subject only as an open question.
 6. Use a table only when it compares three or more studies or options on the same terms.
 7. Plain, exact prose in short paragraphs, not bullet points or labels such as "Conclusion:". No hype, no filler, no remarks about the report itself, no bibliography.
-8. The reader never sees the ledger. Do not mention it, its statuses or its codes."""
+8. The reader never sees the ledger. Do not mention it, its statuses or its codes.
+9. "certainty" was judged by fixed criteria. Never sound surer than it: high allows a plain statement, moderate "probably", low "may", very low "it is very uncertain whether". Where it matters to the answer, say what lowers it, from "why_not_higher".
+10. "independent_sources" counts sources with data of their own. Never present sources beyond that number as separate confirmation."""
 
 
 # Craft for models that can carry a long argument.
@@ -126,12 +128,30 @@ def told(claim: dict) -> str | None:
     return text if settled or not re.search(r"\d", text) else None
 
 
+def certainty_view(claim: dict) -> dict:
+    """How sure an established claim is and why it is not surer."""
+    if claim.get("status") not in ("supported", "contested") or "independent" not in claim:
+        return {}
+    judged = claim.get("certainty") or {}
+    reasons = [f"{c['domain']}: {c['why']}" for c in judged.get("concerns") or []]
+    return {
+        "independent_sources": claim["independent"],
+        **({"certainty": judged["level"]} if judged.get("level") else {}),
+        **(
+            {"why_not_higher": reasons + judged.get("limits", [])}
+            if judged.get("level") not in (None, "", "high")
+            else {}
+        ),
+    }
+
+
 def ledger_view(ledger: list[dict], numbers: dict[str, int], limit: int) -> list[dict]:
     return [
         {
             "claim": told(claim),
             "status": claim.get("status", "unverified"),
             "sub_question": claim.get("question") or None,
+            **certainty_view(claim),
             "passages": [
                 {
                     "source": numbers[e["source_id"]],
@@ -215,31 +235,35 @@ async def writer_node(state: AgentState) -> dict:
     strength = (
         "Seberapa kuat buktinya" if indonesian else "How strong the evidence is"
     ) * room.wide
+    brief = simple(state)
+    if brief:
+        strength = ""
     earlier = without_references(state.get("draft", "")) if revision else ""
     asked = "\n".join(f"- {q}" for q in questions) or "- the question itself"
     sections = (
         f"""then ## sections that build the argument, each with a heading that states what was found. Between them they must settle, or say what is known about, every sub-question:
 {asked}
 ## {strength}   (what the conclusion rests on, and what most limits it)"""
-        if room.wide
+        if room.wide and not brief
         else f"""then one ## section for each sub-question, with a heading that says what was found:
 {asked}"""
     )
 
     def prompt(level: int) -> str:
         listed = sorted(allowed) or list(references)
+        length = FACT_LENGTH if brief else room.lengths.get(depth, room.lengths["standard"])
         records = "\n".join(f"[{i}] {references[i]}" for i in listed)
         studies = studies_view(sources, set(listed))
         return f"""Question: {state["query"]}
 Today: {contract.get("as_of") or ""}. Say what holds now, and give the date of anything that may change. If the question asks for the latest state, open with the most recent one in the ledger.
-Length: {room.lengths.get(depth, room.lengths["standard"])} words. Shorter is right when the evidence is thin.
+Length: {length} words. Shorter is right when the evidence is thin.
 Language: {"Bahasa Indonesia, formal and natural" if indonesian else "English"}
 {f"The researcher asked you to cover: {state['guidance']}" if state.get("guidance") else ""}
 
 Structure, as Markdown:
 # a title that states the finding
 ## {opening}   (cite the source numbers here too)
-{sections}
+{f"{chr(10)}This question has a plain answer. Give it in full here: the fact, its date, whose decision or figure it is, and any exception the reader could trip over. Add no other section but the next two, and leave each out unless it is needed." if brief else sections}
 ## {disagree}   (only if a claim is contested)
 ## {remaining}
 

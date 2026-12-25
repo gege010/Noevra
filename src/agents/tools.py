@@ -6,7 +6,7 @@ from email.utils import parsedate_to_datetime
 import html
 import re
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, unquote, urlsplit
 from weakref import WeakKeyDictionary
 
 import httpx
@@ -97,7 +97,7 @@ async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
             results = []
             for item in items:
                 title = " ".join(item.get("title", []))
-                if not title:
+                if not title or withdrawn_record(item):
                     continue
                 # Extract author names
                 authors = []
@@ -150,6 +150,52 @@ async def crossref_search(query: str, max_results: int = 8) -> list[dict]:
         return []
 
 
+WITHDRAWN_TITLE = re.compile(r"^\W*(?:retracted|withdrawn|removed)\b(?:\s+article)?\s*[:\]]", re.I)
+
+
+def withdrawn_record(item: dict) -> bool:
+    """Whether Crossref, which carries the Retraction Watch list, holds a retraction of a work."""
+    notices = {str(row.get("type", "")).lower() for row in item.get("updated-by") or []}
+    title = " ".join(item.get("title") or [])
+    return bool(
+        notices & {"retraction", "withdrawal", "removal"} or WITHDRAWN_TITLE.match(_plain(title))
+    )
+
+
+async def crossref_notices(dois: list[str]) -> dict[str, dict]:
+    """What the publishers' register says about works: retracted or not, and what they cite."""
+    # A comma would end the filter and start another.
+    wanted = [doi for doi in dict.fromkeys(dois) if re.fullmatch(r"10\.\d{4,9}/[^\s,?#]+", doi)]
+    if not wanted:
+        return {}
+    try:
+        async with httpx.AsyncClient(headers=USER_AGENT) as client:
+            found = await _get(
+                client,
+                "https://api.crossref.org/works",
+                params={
+                    "filter": ",".join(f"doi:{doi}" for doi in wanted[:50]),
+                    "select": "DOI,title,updated-by,reference",
+                    "rows": 50,
+                },
+                timeout=20.0,
+            )
+        return {
+            item["DOI"].casefold(): {
+                "retracted": withdrawn_record(item),
+                "cites": [
+                    {"doi": row["DOI"].casefold(), "title": row.get("article-title", "")}
+                    for row in item.get("reference") or []
+                    if row.get("DOI")
+                ],
+            }
+            for item in found.json()["message"]["items"]
+        }
+    except Exception as exc:
+        logger.warning("notices_not_read", error_type=type(exc).__name__)
+        return {}
+
+
 async def crossref_record(doi: str) -> dict:
     """The publisher's record of one work, or nothing when it is unknown."""
     if not re.fullmatch(r"10\.\d{4,9}/[^\s?#]+", doi):
@@ -176,6 +222,14 @@ async def crossref_record(doi: str) -> dict:
         return {}
 
 
+def doi_in(text: str) -> str:
+    """The first DOI a text gives, without the punctuation or file name around it."""
+    found = re.search(r"\b10\.\d{4,9}/[^\s\"'<>,;|?#]+", text)
+    return (
+        re.sub(r"(?:[/.](?:full|abstract|pdf|epub|html))*[.)\]]*$", "", found[0]) if found else ""
+    )
+
+
 def _plain(markup: str) -> str:
     """Text of an abstract without its markup, headings kept readable."""
     text = re.sub(r"<(jats:)?title>\s*abstract\s*</(jats:)?title>", " ", markup, flags=re.I)
@@ -192,6 +246,8 @@ def _parse_pubmed(xml_text: str) -> list[dict]:
             match = re.search(pattern, article, re.DOTALL)
             return _plain(match.group(1)) if match else ""
 
+        if re.search(r"<PublicationType[^>]*>\s*Retracted Publication\s*<", article):
+            continue
         pmid = first(r"<PMID[^>]*>(.*?)</PMID>")
         abstract = " ".join(
             _plain(part)
@@ -240,56 +296,166 @@ def _abstract_from_index(index: dict | None) -> str:
     return _plain(" ".join(word for _, word in sorted(words)))
 
 
+async def _openalex(**params) -> list[dict]:
+    """Works from OpenAlex as source records."""
+    params["select"] = (
+        "id,doi,display_name,publication_year,type,authorships,primary_location,"
+        "best_oa_location,cited_by_count,abstract_inverted_index"
+    )
+    if settings.openalex_api_key:
+        params["api_key"] = settings.openalex_api_key
+    async with httpx.AsyncClient() as client:
+        resp = await _get(client, "https://api.openalex.org/works", params=params, timeout=20.0)
+    results = []
+    for item in resp.json().get("results", []):
+        place = item.get("primary_location") or {}
+        openly = item.get("best_oa_location") or {}
+        doi = (item.get("doi") or "").removeprefix("https://doi.org/")
+        url = item.get("doi") or place.get("landing_page_url") or ""
+        abstract = _abstract_from_index(item.get("abstract_inverted_index"))
+        if not item.get("display_name") or not url:
+            continue
+        results.append(
+            {
+                "title": _plain(item["display_name"]),
+                "snippet": abstract[:6000],
+                "url": url,
+                "open_url": openly.get("landing_page_url") or "",
+                "pdf_url": openly.get("pdf_url") or "",
+                "doi": doi,
+                "openalex_id": (item.get("id") or "").rsplit("/", 1)[-1],
+                "authors": [
+                    (a.get("author") or {}).get("display_name", "")
+                    for a in (item.get("authorships") or [])[:5]
+                ],
+                "published_date": str(item.get("publication_year") or ""),
+                "journal": (place.get("source") or {}).get("display_name") or "",
+                "citation_count": item.get("cited_by_count", 0),
+                "source_type": "preprint" if item.get("type") == "preprint" else "journal",
+                "read": "abstract" if abstract else "metadata",
+            }
+        )
+    return results
+
+
 async def openalex_search(query: str, max_results: int = 8) -> list[dict]:
     """
     Search scholarly works across all disciplines, ranked by relevance and use.
     """
-    params = {
-        "search": query,
-        "per-page": min(max_results, 15),
-        "filter": "has_abstract:true,is_retracted:false",
-        "select": "doi,display_name,publication_year,type,authorships,primary_location,"
-        "best_oa_location,cited_by_count,abstract_inverted_index",
-    }
-    if settings.openalex_api_key:
-        params["api_key"] = settings.openalex_api_key
     try:
-        async with httpx.AsyncClient() as client:
-            resp = await _get(client, "https://api.openalex.org/works", params=params, timeout=20.0)
-        results = []
-        for item in resp.json().get("results", []):
-            place = item.get("primary_location") or {}
-            openly = item.get("best_oa_location") or {}
-            doi = (item.get("doi") or "").removeprefix("https://doi.org/")
-            url = item.get("doi") or place.get("landing_page_url") or ""
-            abstract = _abstract_from_index(item.get("abstract_inverted_index"))
-            if not item.get("display_name") or not url:
-                continue
-            results.append(
-                {
-                    "title": _plain(item["display_name"]),
-                    "snippet": abstract[:6000],
-                    "url": url,
-                    "open_url": openly.get("landing_page_url") or "",
-                    "pdf_url": openly.get("pdf_url") or "",
-                    "doi": doi,
-                    "authors": [
-                        (a.get("author") or {}).get("display_name", "")
-                        for a in (item.get("authorships") or [])[:5]
-                    ],
-                    "published_date": str(item.get("publication_year") or ""),
-                    "journal": (place.get("source") or {}).get("display_name") or "",
-                    "citation_count": item.get("cited_by_count", 0),
-                    "source_type": "preprint" if item.get("type") == "preprint" else "journal",
-                    "read": "abstract" if abstract else "metadata",
-                }
-            )
+        results = await _openalex(
+            **{
+                "search": query,
+                "per-page": min(max_results, 15),
+                "filter": "has_abstract:true,is_retracted:false",
+            }
+        )
         logger.info("openalex_search_done", results_count=len(results))
         return results
     except SearchUnavailable:
         raise
     except Exception as exc:
         logger.warning("openalex_search_failed", error_type=type(exc).__name__)
+        return []
+
+
+async def _europepmc(query: str, max_results: int) -> list[dict]:
+    """Works from Europe PMC as source records. It needs no key and knows who cites whom."""
+    async with httpx.AsyncClient(headers=USER_AGENT) as client:
+        found = await _get(
+            client,
+            "https://www.ebi.ac.uk/europepmc/webservices/rest/search",
+            params={
+                "query": query,
+                "resultType": "core",
+                "format": "json",
+                "pageSize": max_results,
+            },
+            timeout=20.0,
+        )
+    results = []
+    for item in found.json().get("resultList", {}).get("result", []):
+        kinds = (item.get("pubTypeList") or {}).get("pubType") or []
+        abstract = _plain(re.sub(r"</h4>", ": ", item.get("abstractText") or ""))
+        pmid = item.get("pmid") or ""
+        if not abstract or not item.get("title") or "Retracted Publication" in kinds:
+            continue
+        if not pmid and not item.get("doi"):
+            continue
+        journal = (item.get("journalInfo") or {}).get("journal") or {}
+        results.append(
+            {
+                "title": _plain(item["title"]).rstrip("."),
+                "snippet": abstract[:6000],
+                "url": f"https://pubmed.ncbi.nlm.nih.gov/{pmid}/"
+                if pmid
+                else f"https://doi.org/{item['doi']}",
+                "pmid": pmid,
+                "doi": item.get("doi") or "",
+                "authors": [
+                    name
+                    for person in ((item.get("authorList") or {}).get("author") or [])[:5]
+                    if (
+                        name
+                        := f"{person.get('firstName', '')} {person.get('lastName', '')}".strip()
+                    )
+                ],
+                "published_date": str(item.get("pubYear") or ""),
+                "journal": journal.get("isoabbreviation") or journal.get("title") or "",
+                "citation_count": item.get("citedByCount", 0),
+                "source_type": "pubmed" if pmid else "preprint",
+                "read": "abstract",
+            }
+        )
+    return results
+
+
+async def works_by_doi(dois: list[str]) -> list[dict]:
+    """Records with abstracts for known works, from OpenAlex or else from Europe PMC."""
+    wanted = [doi for doi in dict.fromkeys(dois) if re.fullmatch(r"10\.\d{4,9}/[^\s,|?#\"]+", doi)]
+    if not wanted:
+        return []
+    try:
+        rows = await _openalex(
+            **{
+                "filter": f"doi:{'|'.join(wanted[:60])},is_retracted:false",
+                "per-page": 60,
+            }
+        )
+        if rows:
+            return rows
+    except Exception as exc:
+        logger.info("openalex_lookup_failed", error_type=type(exc).__name__)
+    try:
+        return await _europepmc(" OR ".join(f'DOI:"{doi}"' for doi in wanted[:40]), 40)
+    except Exception as exc:
+        logger.warning("works_not_found", error_type=type(exc).__name__)
+        return []
+
+
+async def works_citing(works: list[dict], subject: str, max_results: int = 15) -> list[dict]:
+    """Later work on the subject that cites any of these records."""
+    names = [work["openalex_id"] for work in works if work.get("openalex_id")]
+    if names:
+        try:
+            return await _openalex(
+                **{
+                    "search": subject,
+                    "filter": f"cites:{'|'.join(names[:20])},has_abstract:true,is_retracted:false",
+                    "per-page": max_results,
+                }
+            )
+        except Exception as exc:
+            logger.info("openalex_citing_failed", error_type=type(exc).__name__)
+    names = [work["pmid"] for work in works if work.get("pmid")]
+    if not names:
+        return []
+    cited = " OR ".join(f"CITES:{pmid}_MED" for pmid in names[:20])
+    words = " ".join(re.findall(r"[^\W_][\w-]+", subject))
+    try:
+        return await _europepmc(f"({cited}) AND ({words})", max_results)
+    except Exception as exc:
+        logger.warning("citing_not_found", error_type=type(exc).__name__)
         return []
 
 
@@ -307,7 +473,7 @@ async def pubmed_search(query: str, max_results: int = 6) -> list[dict]:
                 esearch_url,
                 params={
                     "db": "pubmed",
-                    "term": query,
+                    "term": f"({query}) NOT retracted publication[pt]",
                     "retmode": "json",
                     "retmax": min(max_results, 10),
                     "sort": "relevance",
@@ -393,6 +559,9 @@ def _parse_arxiv_atom(xml_text: str) -> list[dict]:
         authors = re.findall(r"<name>(.*?)</name>", entry)
         link = re.search(r"<id>(.*?)</id>", entry)
         published = re.search(r"<published>(.*?)</published>", entry)
+        comment = re.search(r"<arxiv:comment[^>]*>(.*?)</arxiv:comment>", entry, re.DOTALL)
+        if comment and re.search(r"\b(?:has been|is) withdrawn\b", comment.group(1), re.I):
+            continue
         arxiv_id_match = re.search(r"arxiv.org/abs/([^\s]+)", entry)
         results.append(
             {
@@ -481,6 +650,7 @@ async def _tavily(query: str, max_results: int, only: tuple = ()) -> list[dict]:
             "published_date": _day(r.get("published_date")),
             "journal": (urlsplit(r.get("url", "")).hostname or "").removeprefix("www."),
             "source_type": "web",
+            "stated_doi": doi_in(unquote(r.get("url", ""))),
             "read": "excerpt",
         }
         for r in resp.json().get("results", [])

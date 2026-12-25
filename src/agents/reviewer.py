@@ -7,7 +7,7 @@ import json
 import structlog
 
 from src.agents.calls import ask_json
-from src.agents.capacity import capacity, time_for_more
+from src.agents.capacity import capacity, simple, source_limit, time_for_more
 from src.agents.contracts import ReviewOutput
 from src.agents.evidence import UNTRUSTED_DATA
 from src.agents.llm_factory import create_llm
@@ -24,7 +24,7 @@ MINIMUM_WORDS = 120
 REVIEWER_SYSTEM = """You review a research report before its reader relies on it. You did not write it.
 
 Check, in this order:
-1. Support: does each cited source's passage say what the sentence says? Look for overstated size or certainty, and for a place or population that is not that source's.
+1. Support: does each cited source's passage say what the sentence says? Look for overstated size, for wording surer than the ledger's "certainty", and for a place or population that is not that source's.
    Judge by the passage, never by the title or year alone: a title rarely says everything a source reports.
 2. Answer: does the opening answer the question that was asked, and does its confidence match the ledger?
 3. Disagreement: are contested claims shown with both sides?
@@ -47,7 +47,7 @@ async def reviewer_node(state: AgentState) -> dict:
     revisions = state.get("revision_count", 0)
     room = capacity(state)
     allowed_revisions = min(
-        room.redrafts.get(state.get("depth", "standard"), 1) if time_for_more(state, 0.7) else 0,
+        room.redrafts.get(state.get("depth", "standard"), 1) if time_for_more(state, 0.65) else 0,
         get_settings().revision_max,
         max(0, state.get("max_iterations", 3) - 1),
     )
@@ -73,7 +73,8 @@ async def reviewer_node(state: AgentState) -> dict:
         weakness = "There is no synthesis to review. Read the passages and judge them yourself."
         return finish({"verdict": "UNAVAILABLE", "weaknesses": [weakness]}, weakness)
 
-    if len(draft.split()) < MINIMUM_WORDS:
+    brief = simple(state)
+    if len(draft.split()) < (MINIMUM_WORDS // 3 if brief else MINIMUM_WORDS):
         weakness = "The draft is too short to answer the question."
         critique = {"verdict": "REJECT", "overall_score": None, "weaknesses": [weakness]}
         if revisions < allowed_revisions:
@@ -98,6 +99,7 @@ async def reviewer_node(state: AgentState) -> dict:
             if i in cited
         )
         return f"""Question: {state["query"]}
+{"It is a plain question of fact, so a short report is right. Fault it only for what is wrong, unclear or missing from the answer." if brief else ""}
 Sub-questions and coverage: {json.dumps([{"question": row.get("question"), "status": row.get("status")} for row in state.get("coverage", [])], ensure_ascii=False)}
 
 Claim ledger with the passages behind each source number:
@@ -128,7 +130,7 @@ Return only this JSON:
         review = await ask_json(
             create_llm,
             state,
-            REVIEWER_SYSTEM + (REVIEWER_WIDE if room.wide else "") + UNTRUSTED_DATA,
+            REVIEWER_SYSTEM + (REVIEWER_WIDE if room.wide and not brief else "") + UNTRUSTED_DATA,
             prompt,
             ReviewOutput,
             max_tokens=2000,
@@ -160,7 +162,7 @@ Return only this JSON:
     can_search = (
         state.get("depth") != "quick"
         and (state.get("include_academic", True) or state.get("include_web", True))
-        and len(state.get("sources", [])) < state.get("sources_limit", 20)
+        and len(state.get("sources", [])) < source_limit(state)
         and state.get("current_iteration", 0) < state.get("max_iterations", 10)
     )
     search = review.needs == "evidence" and can_search

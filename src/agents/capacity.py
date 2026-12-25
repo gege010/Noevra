@@ -86,6 +86,26 @@ WIDE = Capacity(
 )
 
 
+# A question one or two documents settle needs few searches and a short answer.
+FACT_SEARCHES = 3
+FACT_SOURCES = 6
+FACT_LENGTH = "120 to 250"
+
+
+def simple(state: dict) -> bool:
+    """Whether the planner found the question to be one of fact. Deep research is never cut short."""
+    return (state.get("contract") or {}).get("kind") == "fact" and state.get("depth") != "deep"
+
+
+def source_limit(state: dict) -> int:
+    """Sources a run may hold. Own documents and traced originals come on top."""
+    limit = state.get("sources_limit", 20)
+    if simple(state):
+        limit = min(limit, FACT_SOURCES)
+    traced = sum(bool(source.get("traced")) for source in state.get("sources") or [])
+    return limit + len(state.get("documents") or []) + traced
+
+
 def capacity(state: dict) -> Capacity:
     compact = state.get("provider", "groq") in COMPACT or str(state.get("model")).endswith(":free")
     return SMALL if compact else WIDE
