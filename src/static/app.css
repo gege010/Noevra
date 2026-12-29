@@ -91,8 +91,8 @@ main:focus, h2:focus, .claim-card:focus { outline: none; }
 .mark-line { fill: var(--page); stroke: var(--mark); stroke-width: 2; }
 .mark-stroke { fill: none; stroke: var(--mark); stroke-width: 2; }
 .lane-mark { width: 1.15rem; height: 1.1rem; flex: none; }
-.lane-mark path { fill: none; stroke: var(--edge); stroke-width: 1.3; stroke-linejoin: round; }
-.lane-mark circle { fill: var(--ink); }
+.lane-mark circle { fill: var(--edge); }
+.lane-mark .on { fill: var(--ink); }
 .station-mark { width: 1.375rem; height: 1.25rem; flex: none; }
 .station-mark circle { fill: var(--station-fill, transparent); stroke: var(--station, var(--edge)); stroke-width: 2; }
 .ref-number, .balance, .legend b, .claim-strip b, .report-tabs span, #libraryCount { font-variant-numeric: tabular-nums; }
@@ -179,12 +179,12 @@ input[role="switch"]:focus-visible { border-radius: 99px; }
 .topbar::before, .report-bar::before { content: ""; position: absolute; z-index: -1; inset: 0 0 -1rem; pointer-events: none; background: linear-gradient(var(--page) 35%, transparent); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); mask-image: linear-gradient(#000 55%, transparent); }
 .wordmark { display: inline-flex; justify-self: start; align-items: center; gap: 0.6rem; min-height: 2.75rem; color: var(--ink); font: 720 1.3125rem/1 var(--sans); letter-spacing: -0.045em; }
 .wordmark:hover { text-decoration: none; }
-.brand-mark { width: 1.85rem; height: 1.85rem; fill: none; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
-.brand-side, .brand-counter { stroke: currentColor; }
+.brand-mark { width: 1.7rem; height: 1.7rem; overflow: visible; fill: none; stroke-width: 4.6; stroke-linecap: round; stroke-linejoin: round; }
+.brand-letter { stroke: currentColor; }
 .brand-mark circle { fill: var(--accent); }
-/* While agents work, the point in the mark visits the three corners it is weighing. */
-.investigating .brand-mark circle { animation: weigh 4.5s ease-in-out infinite; }
-@keyframes weigh { 0%, 100% { translate: 0; } 20% { translate: 0 -4px; } 50% { translate: 4.5px 2.5px; } 80% { translate: -4.5px 2.5px; } }
+/* While agents work, the point leaves the letter that holds it up and comes back to rest. */
+.investigating .brand-mark circle { animation: weigh 2.4s var(--glide) infinite; }
+@keyframes weigh { 0%, 55%, 100% { translate: 0; } 25% { translate: 0 -5px; } 40% { translate: 0; } 47% { translate: 0 -1.5px; } }
 .primary-nav { display: flex; padding: 0.2rem; border-radius: 99px; }
 .primary-nav a { display: flex; align-items: center; justify-content: center; gap: 0.45rem; min-width: 5.25rem; min-height: 2.35rem; padding: 0 1.1rem; border-radius: 99px; color: var(--muted); font-weight: 550; transition: color 0.2s, background-color 0.2s; }
 .primary-nav a:hover { color: var(--ink); text-decoration: none; }
@@ -204,44 +204,44 @@ main { overflow-x: clip; }
 .lead { color: var(--muted); max-width: 68ch; }
 
 /* The evidence map */
-.evidence-map { display: block; width: 100%; height: auto; overflow: visible; }
-.evidence-map .frame { fill: var(--map-1, var(--surface)); stroke: var(--edge); stroke-width: 1.25; stroke-linejoin: round; }
-.band { fill: var(--ink); fill-opacity: 0.035; stroke: none; }
-.evidence-map text { font: 600 14px var(--sans); fill: var(--muted); }
-.evidence-map .lane-name { font-size: 17px; letter-spacing: -0.01em; fill: var(--ink); }
-.evidence-map tspan { font-weight: 500; fill: var(--muted); }
-.sight { fill: none; stroke: var(--supported); stroke-width: 1.5; stroke-linecap: round; opacity: 0.45; }
-.sight.weakens { stroke: var(--contested); stroke-dasharray: 0.028 0.022; }
-.sweep { display: none; fill: none; stroke: var(--accent); stroke-width: 2.5; stroke-linecap: round; stroke-dasharray: 0.12 0.88; }
-.working .sweep { display: block; animation: patrol 4.5s linear infinite; }
-@keyframes patrol { to { stroke-dashoffset: -1; } }
-.station { cursor: pointer; }
-.station .dot { fill: var(--page); stroke: var(--edge); stroke-width: 1.5; transition: fill 0.2s, stroke 0.2s; }
-.station:hover .dot { stroke: var(--accent); }
-.run-map .station, .run-map .claim-point { cursor: default; }
-.station.used .dot { fill: var(--ink); stroke: var(--ink); }
-.claim-point { cursor: pointer; }
-.claim-point[role="button"]:focus { outline: none; }
-.claim-point :is(.mark-fill, .mark-line, .mark-half) { transform-box: fill-box; transform-origin: center; transition: scale 0.25s var(--glide); }
-.claim-point:is(:hover, .on) :is(.mark-fill, .mark-line) { scale: 1.18; }
-.hit { fill: transparent; }
+.evidence-map { display: block; width: 100%; height: auto; }
+.evidence-map text { font: 550 13px var(--sans); fill: var(--muted); }
+.band rect { fill: var(--ink); }
+.band text, .floor { font-size: 14px; fill: var(--ink); }
+.evidence-map tspan { font-weight: 450; fill: var(--muted); }
+.sight { fill: none; stroke: var(--supported); stroke-width: 1.75; stroke-linecap: round; pointer-events: none; animation: arrive 0.25s; }
+.sight.weakens { stroke: var(--contested); stroke-dasharray: 6 5; }
+.working .band rect { animation: search 2.8s ease-in-out infinite; }
+.working .band:nth-of-type(2) rect { animation-delay: -0.35s; }
+.working .band:nth-of-type(3) rect { animation-delay: -0.7s; }
+.working .band:nth-of-type(4) rect { animation-delay: -1.05s; }
+@keyframes search { 50% { opacity: 0.45; } }
+.evidence-map [role="button"] { cursor: pointer; transition: opacity 0.25s; }
+.evidence-map [role="button"]:focus { outline: none; }
+.run-map .evidence-map [role="button"] { cursor: default; }
+.hit { fill: transparent; transition: fill 0.2s; }
+.column:is(:hover, .on) .hit { fill: var(--tint); }
+.column:is(:hover, .on) text { fill: var(--ink); }
+.column:focus-visible .hit { stroke: var(--accent); stroke-width: 2; }
+.station .dot { fill: transparent; stroke: var(--line); stroke-width: 1.25; transition: fill 0.2s, stroke 0.2s; }
+.evidence-map .station text { font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.station.used .dot { fill: var(--map-1, var(--surface)); stroke: var(--edge); }
+.station.used text { fill: var(--ink); }
+.station:is(:hover, .on) .dot { fill: var(--accent-fill); stroke: var(--accent-fill); }
+.evidence-map .station:is(:hover, .on) text { fill: #fff; }
+.station:focus-visible .hit { stroke: var(--accent); stroke-width: 2; }
+.claim-point :is(.mark-fill, .mark-line, .mark-half) { transition: scale 0.25s var(--glide); }
+.claim-point .mark-line { fill: var(--map-1, var(--surface)); }
+.claim-point:is(:hover, .on) :is(.mark-fill, .mark-line, .mark-half) { scale: 1.12; }
 .halo { fill: none; stroke: transparent; stroke-width: 2; }
 .claim-point:focus-visible .halo, .claim-point.on .halo { stroke: var(--accent); }
-.sight, .claim-point, .station { transition: opacity 0.25s; }
-.focused .sight:not(.on) { opacity: 0.08; }
-.focused .sight.on { opacity: 1; stroke-width: 2.25; }
-.focused .claim-point:not(.on) { opacity: 0.3; }
-.focused .station.on .dot { fill: var(--accent); stroke: var(--accent); }
-.focused .station.on text { fill: var(--accent); }
-.map-reading { display: flex; gap: 0.6rem; min-height: 6.25rem; margin-top: 1.25rem; color: var(--muted); }
+.focused .claim-point:not(.lit) { opacity: 0.22; }
+.focused .station:not(.on) { opacity: 0.4; }
+.map-reading { display: flex; gap: 0.6rem; min-height: 6.25rem; margin-top: 1rem; color: var(--muted); }
 .map-reading span { color: var(--ink); font-weight: 600; }
 .map-reading b { min-width: 1rem; font-weight: 600; font-variant-numeric: tabular-nums; }
 .map-reading small { display: block; font-size: 0.9375rem; font-weight: 450; color: var(--muted); }
-.animate .claim-point { animation: settle 0.6s ease-out both; }
-.animate .sight:not(.weakens) { stroke-dasharray: 1; animation: sight 0.8s ease-out both; }
-@keyframes sight { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes settle { from { opacity: 0; } }
-.run-map, .evidence-map-column { padding: 2rem 2rem 0.5rem; border-radius: 28px; background: var(--surface); --map-1: var(--raised); }
+.run-map, .evidence-map-column { padding: 2rem 2rem 1.25rem; border-radius: 28px; background: var(--surface); --map-1: var(--raised); }
 
 /* Ask */
 .ask { max-width: 47rem; margin: 0 auto; }
@@ -431,8 +431,6 @@ th { border-bottom-color: var(--edge); font-weight: 700; }
 .open-questions li + li { border-top: 1px solid var(--line); }
 .open-questions .text-button { white-space: nowrap; }
 .inspector h2, #inspectorSheetBody h2 { font-size: 1.1875rem; line-height: 1.35; }
-.inspector-map .lane-name { font-size: 23px; }
-.inspector-map .station text { font-size: 19px; }
 .inspector-map { margin-bottom: 1.5rem; }
 .coverage { list-style: none; margin-top: 0.35rem; }
 .coverage li { display: flex; gap: 0.75rem; padding: 0.7rem 0; line-height: 1.45; }
@@ -532,13 +530,11 @@ dd { font-weight: 600; text-align: right; overflow-wrap: anywhere; }
 .library-item::before { content: ""; position: absolute; inset: 0 1rem auto; border-top: 1px solid var(--line); }
 .library-item:hover { background: var(--surface); --map-1: var(--raised); }
 .map-thumb { grid-row: 1 / 3; width: 4.75rem; height: auto; overflow: visible; }
-.map-thumb .frame { fill: var(--map-1, var(--surface)); stroke: var(--edge); stroke-width: 6; stroke-linejoin: round; }
-.map-thumb .sight { stroke-width: 6; opacity: 0.4; }
-.map-thumb .sight.weakens { stroke-dasharray: 22 16; }
-.map-thumb .mark-line, .map-thumb .mark-stroke { stroke-width: 9; }
-.map-thumb.blank .frame { fill: none; stroke-dasharray: 18 20; }
-.map-thumb.running .frame { stroke: var(--accent); animation: sail 1.6s linear infinite; }
-@keyframes sail { to { stroke-dashoffset: -76; } }
+.map-thumb .track { fill: var(--ink); fill-opacity: 0.09; }
+.map-thumb :is(.supported, .contested) { fill: var(--mark); }
+.map-thumb.blank .track { fill: none; stroke: var(--edge); stroke-width: 1.25; stroke-dasharray: 3 4; }
+.map-thumb.running .track { stroke: var(--accent); animation: sail 1.6s linear infinite; }
+@keyframes sail { to { stroke-dashoffset: -14; } }
 .library-item a { align-self: end; font-size: 1.125rem; font-weight: 600; line-height: 1.4; letter-spacing: -0.016em; color: var(--ink); text-wrap: pretty; }
 .library-item a:hover { text-decoration: none; }
 .library-item a::after { content: ""; position: absolute; inset: 0; }
@@ -688,8 +684,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.42); }
   .inspector-hold { mask-image: none; }
   .inspector { position: static; }
   .inspector-hold { max-height: none; }
-  .evidence-map .lane-name { font-size: 22px; }
-  .evidence-map .station text { font-size: 19px; }
 }
 @media (max-width: 860px) {
   .home-map, .running-view, .evidence-layout, .plan-lanes, #panelProcess { grid-template-columns: minmax(0, 1fr); }
@@ -734,8 +728,6 @@ dialog::backdrop { background: rgb(0 0 0 / 0.42); }
   .composer-foot, .connection-hint, .starters { padding-inline: 1.25rem; }
   .home-map { border-radius: 28px; }
   .run-map, .evidence-map-column { padding: 1.35rem 1.35rem 0; border-radius: 24px; }
-  .evidence-map .lane-name { font-size: 26px; }
-  .evidence-map .station text { font-size: 22px; }
   /* The views stay in reach while reading; the tools scroll away with the title. */
   .report-bar { display: contents; }
   .report-tabs { position: sticky; top: 0.6rem; z-index: 21; width: 100%; margin-top: 1.25rem; }

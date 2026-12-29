@@ -58,20 +58,24 @@ def test_plan_endpoint_returns_an_editable_plan_or_a_safe_reason():
     assert client.post("/api/v1/research/plan", json={"query": "No connection"}).status_code == 422
 
 
-def test_library_map_keeps_lanes_and_only_passages_that_bear_on_a_claim():
+def test_library_map_keeps_status_certainty_and_independent_sources():
     from src.api.v1.research import _small_map
 
-    sources = [{"source_id": "S-1", "lane": "primary"}, {"source_id": "S-2", "lane": "counter"}]
+    sources = [{"source_id": "S-1"}, {"source_id": "S-2"}, {"source_id": "S-3"}]
     evidence = [
         {"source_id": "S-1", "stance": "supports"},
         {"source_id": "S-1", "stance": "supports"},
+        {"source_id": "S-3", "stance": "supports"},
         {"source_id": "S-2", "stance": "weakens"},
-        {"source_id": "S-2", "stance": "neutral"},
         {"source_id": "gone", "stance": "supports"},
     ]
-    drawn = _small_map(sources, [{"status": "contested", "evidence": evidence}, {}])
-    assert drawn["lanes"] == ["primary", "counter"]
-    assert drawn["claims"] == [["contested", [0], [1]], ["unverified", [], []]]
+    rated = {"status": "contested", "evidence": evidence, "certainty": {"level": "low"}}
+    drawn = _small_map(sources, [rated, {**rated, "independent": 1}, {}])
+    assert drawn["claims"] == [
+        ["contested", "low", 2],
+        ["contested", "low", 1],
+        ["unverified", None, 0],
+    ]
     assert _small_map(sources, []) is None
 
 

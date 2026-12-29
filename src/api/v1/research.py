@@ -457,27 +457,21 @@ async def delete_job(job_id: str, db: AsyncSession = Depends(get_db)) -> dict:
 
 
 def _small_map(sources: list[dict], claims: list[dict]) -> dict | None:
-    """Lanes and sightings only, so the library can draw each report's own map."""
+    """Each claim's status, certainty and independent sources, for a report's small map."""
     if not sources or not claims:
         return None
-    index = {s.get("source_id"): i for i, s in enumerate(sources) if s.get("source_id")}
+    known = {s.get("source_id") for s in sources if s.get("source_id")}
 
-    def seen(claim: dict, stance: str) -> list[int]:
-        entries = claim.get("evidence") or []
-        return sorted(
-            {
-                index[e["source_id"]]
-                for e in entries
-                if e.get("stance") == stance and e.get("source_id") in index
-            }
-        )
+    def point(claim: dict) -> list:
+        found = {
+            e.get("source_id") for e in claim.get("evidence") or [] if e.get("stance") == "supports"
+        } & known
+        independent = claim.get("independent")
+        count = len(found) if independent is None else min(independent, len(found))
+        level = (claim.get("certainty") or {}).get("level")
+        return [claim.get("status", "unverified"), level, count]
 
-    return {
-        "lanes": [s.get("lane") for s in sources],
-        "claims": [
-            [c.get("status", "unverified"), seen(c, "supports"), seen(c, "weakens")] for c in claims
-        ],
-    }
+    return {"claims": [point(c) for c in claims]}
 
 
 @router.get("", summary="List all jobs")

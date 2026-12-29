@@ -333,6 +333,14 @@ function renderEvidence() {
     .filter(({ claim }) => filter === "all" || window.NoevraMap.known(claim.status) === filter);
   const map = $("evidenceMap");
   state.evidenceMap = window.NoevraMap.mount(map, state.report.sources, claims(), {
+    questions: coverage().map((item) => item.question),
+    onQuestion: (n) => {
+      const section = document.querySelector(`#evidenceList [data-question="${n}"]`);
+      section?.scrollIntoView({
+        block: "start",
+        behavior: window.NoevraWorkspace.reducedMotion() ? "instant" : "smooth",
+      });
+    },
     onSource: (index) => showInspector("source", index),
     onSelect: (index) => {
       if (!document.querySelector(`#evidenceList [data-claim-card="${index}"]`)) {
@@ -351,15 +359,15 @@ function renderEvidence() {
   const card = ({ claim, index }) =>
     `<article class="claim-card" data-claim-card="${index}" tabindex="-1"><p class="claim-status">${statusMark(claim.status)}${standing(claim)}</p><h3>${esc(claim.claim)}</h3>${claimBody(claim)}<button class="text-button" type="button" data-claim-index="${index}">Add a note</button></article>`;
   const placed = new Set();
-  const groups = coverage().map((item) => {
+  const groups = coverage().map((item, n) => {
     const rows = shown.filter(({ claim }) => !placed.has(claim.claim_id) && item.claim_ids?.includes(claim.claim_id));
     rows.forEach(({ claim }) => placed.add(claim.claim_id));
     if (!rows.length && filter !== "all") return "";
-    return `<section><h2>${esc(item.question)}</h2>${rows.map(card).join("") || "<p>No claim reached this sub-question.</p>"}</section>`;
+    return `<section data-question="${n}"><h2>${esc(item.question)}</h2>${rows.map(card).join("") || "<p>No claim reached this sub-question.</p>"}</section>`;
   });
   const rest = shown.filter(({ claim }) => !placed.has(claim.claim_id));
   if (rest.length)
-    groups.push(`<section>${placed.size ? "<h2>Other claims</h2>" : ""}${rest.map(card).join("")}</section>`);
+    groups.push(`<section data-question="${coverage().length}">${placed.size ? "<h2>Other claims</h2>" : ""}${rest.map(card).join("")}</section>`);
   $("evidenceList").innerHTML = groups.join("");
 }
 function focusCard(card) {
@@ -572,7 +580,7 @@ function bindReport() {
     const field = event.target.closest("[data-entry]");
     if (field) saveNote(field);
   });
-  // Highlight a claim's sightlines while its card is being read.
+  // Mark a claim on the map while its card is being read.
   $("evidenceList").addEventListener("pointerover", (event) => {
     const card = event.target.closest("[data-claim-card]");
     if (card) state.evidenceMap?.select(Number(card.dataset.claimCard));

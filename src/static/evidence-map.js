@@ -1,275 +1,362 @@
-/* The sightline map. Sources stand on the edges of a triangle, one corner per search
-   lane. A claim sits between the sources that bear on it, so a claim backed from
-   several directions moves to the middle and a claim with one source stays beside it. */
+/* The evidence landscape. Every claim is a point, and the surer it is, the higher it
+   stands. The sources lie underneath; choosing a mark draws the lines between them. */
 (function (root) {
-  const WIDTH = 640,
-    HEIGHT = 560;
   const LANES = {
-    primary: { label: "Primary evidence", corner: [320, 58], text: [320, 14, "middle"] },
-    independent: { label: "Independent checks", corner: [56, 490], text: [30, 542, "start"] },
-    counter: { label: "Counter-evidence", corner: [584, 490], text: [610, 542, "end"] },
+    primary: { label: "Primary evidence" },
+    independent: { label: "Independent checks" },
+    counter: { label: "Counter-evidence" },
   };
-  const ORDER = ["primary", "independent", "counter"];
-  const CENTER = [320, 346];
   const STATUS = {
     supported: "Supported",
     contested: "Contested",
     unverified: "Unverified",
     stale: "Out of date",
   };
+  const LEVELS = [
+    ["high", "High certainty"],
+    ["moderate", "Moderate certainty"],
+    ["low", "Low certainty"],
+    ["very low", "Very low certainty"],
+  ];
+  // Before findings are rated, and in reports that never were, claims stand by their sources.
+  const COUNTS = [
+    [3, "Three or more sources"],
+    [2, "Two sources"],
+    [1, "One source"],
+  ];
+  const STEP = 24,
+    HEAD = 32,
+    GAP = 6,
+    INSET = 12;
   const esc = (value) =>
     String(value ?? "").replace(
       /[&<>"']/g,
       (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c],
     );
   const known = (status) => (STATUS[status] ? status : "unverified");
-  /* Only passages for or against a claim are sightings of it. */
+  /* Only passages for or against a claim bear on it. */
   const bearing = (claim) =>
     (claim?.evidence || []).filter((e) => ["supports", "weakens"].includes(e.stance));
-  // Older investigations saved sources without identifiers.
-  const idOf = (source, index) => source.source_id || `old-${index}`;
-  const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
-  const distance = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+  /* Sources that share data count once, where the run worked that out. */
+  const backing = (claim) => {
+    const found = new Set(
+      bearing(claim).flatMap((e) => (e.stance === "supports" ? [e.source_id] : [])),
+    ).size;
+    return Number.isInteger(claim.independent) ? Math.min(claim.independent, found) : found;
+  };
+  const levelOf = (claim) => {
+    const level = claim.certainty?.level;
+    return LEVELS.some(([key]) => key === level) ? level : null;
+  };
+  /* The levels from the top down, and the one each claim stands on. */
+  function levels(ranks) {
+    const rated = ranks.some(([level]) => level);
+    const rows = (rated ? LEVELS : COUNTS).map(([key, label]) => ({ key, label }));
+    const rest = { key: "rest", label: rated ? "Not rated" : "No confirmed passage" };
+    const keys = ranks.map(([level, count]) =>
+      rated ? level || "rest" : count ? Math.min(count, 3) : "rest",
+    );
+    return { rows: keys.includes("rest") ? [...rows, rest] : rows, keys };
+  }
 
   /* Status is carried by shape as well as colour. */
-  function markShape(status, x = 0, y = 0, r = 7) {
-    const at = `cx="${x}" cy="${y}" r="${r}"`;
+  function markShape(status, r = 7) {
+    const at = `cx="0" cy="0" r="${r}"`;
     if (status === "supported") return `<circle class="mark-fill" ${at}/>`;
     if (status === "contested")
-      return `<circle class="mark-line" ${at}/><path class="mark-half" d="M${x} ${y - r}a${r} ${r} 0 0 1 0 ${2 * r}z"/>`;
+      return `<circle class="mark-line" ${at}/><path class="mark-half" d="M0 ${-r}a${r} ${r} 0 0 1 0 ${2 * r}z"/>`;
     if (status === "stale")
-      return `<circle class="mark-line" ${at}/><path class="mark-stroke" d="M${x - r * 0.7} ${+y + r * 0.7}L${+x + r * 0.7} ${y - r * 0.7}"/>`;
+      return `<circle class="mark-line" ${at}/><path class="mark-stroke" d="M${-r * 0.7} ${r * 0.7}L${r * 0.7} ${-r * 0.7}"/>`;
     return `<circle class="mark-line" ${at}/>`;
   }
   function statusMark(status) {
     return `<svg class="status-mark ${known(status)}" viewBox="-9 -9 18 18" aria-hidden="true">${markShape(known(status))}</svg>`;
   }
-
-  /* A small map of the three lanes with one corner marked. */
+  /* Which of the three directions of the search a source came from. */
   function laneMark(lane) {
-    if (!LANES[lane]) return "";
-    const [x, y] = { primary: [10, 3.5], independent: [3, 15.5], counter: [17, 15.5] }[lane];
-    return `<svg class="lane-mark" viewBox="0 0 20 19" aria-hidden="true"><path d="M10 3.5L17 15.5H3Z"/><circle cx="${x}" cy="${y}" r="2.9"/></svg>`;
+    const on = Object.keys(LANES).indexOf(lane);
+    if (on < 0) return "";
+    return `<svg class="lane-mark" viewBox="0 0 20 19" aria-hidden="true">${[3, 10, 17].map((x, i) => `<circle${i === on ? ' class="on"' : ""} cx="${x}" cy="9.5" r="${i === on ? 3 : 1.7}"/>`).join("")}</svg>`;
   }
-  /* A whole report at a glance, drawn from its own lanes and sightings. */
+  /* A whole report at a glance: how many claims stand on each level. */
   function thumb(map, kind = "") {
-    if (!map)
-      return `<svg class="map-thumb blank ${kind}" viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true"><path class="frame" d="${outline(1)}"/></svg>`;
-    const sources = map.lanes.map((lane, i) => ({ lane, source_id: String(i) }));
-    const claims = map.claims.map(([status, supports, weakens]) => ({
-      status,
-      evidence: [
-        ...supports.map((n) => ({ source_id: String(n), stance: "supports" })),
-        ...weakens.map((n) => ({ source_id: String(n), stance: "weakens" })),
-      ],
-    }));
-    const { at, points } = layout(sources, claims);
-    let lines = "",
-      marks = "";
-    claims.forEach((claim, i) => {
-      if (!points[i]) return;
-      const [x, y] = points[i].map((n) => n.toFixed(0));
-      for (const e of claim.evidence) {
-        const from = at.get(e.source_id);
-        lines += `<path class="sight ${e.stance}" d="M${from[0].toFixed(0)} ${from[1].toFixed(0)}L${x} ${y}"/>`;
-      }
-      marks += `<g class="${known(claim.status)}">${markShape(known(claim.status), +x, +y, 22)}</g>`;
-    });
-    return `<svg class="map-thumb" viewBox="0 0 ${WIDTH} ${HEIGHT}" aria-hidden="true"><path class="frame" d="${outline(1)}"/>${lines}${marks}</svg>`;
-  }
-  /* The triangle, or a smaller copy of it around the centre. */
-  function outline(scale) {
-    const [a, b, c] = ORDER.map((lane) =>
-      mix(CENTER, LANES[lane].corner, scale)
-        .map((n) => n.toFixed(1))
-        .join(" "),
-    );
-    return `M${a}L${b}L${c}Z`;
-  }
-
-  function sourcePositions(sources) {
-    const lanes = { primary: [], independent: [], counter: [] };
-    const labelled = sources.some((s) => LANES[s.lane]);
-    sources.forEach((source, index) => {
-      const lane = LANES[source.lane]
-        ? source.lane
-        : ORDER[Math.floor((index * 3) / Math.max(sources.length, 1))];
-      lanes[lane].push(idOf(source, index));
-    });
-    const at = new Map();
-    ORDER.forEach((lane, n) => {
-      const corner = LANES[lane].corner;
-      const before = mix(corner, LANES[ORDER[(n + 2) % 3]].corner, 0.5);
-      const after = mix(corner, LANES[ORDER[(n + 1) % 3]].corner, 0.5);
-      const reach = distance(corner, before) + distance(corner, after);
-      const ids = lanes[lane];
-      const gap = Math.min(34, (reach * 0.88) / Math.max(ids.length, 1));
-      ids.forEach((id, i) => {
-        const along = (i - (ids.length - 1) / 2) * gap;
-        const side = along < 0 ? before : after;
-        at.set(id, mix(corner, side, Math.abs(along) / distance(corner, side)));
-      });
-    });
-    return { at, labelled, counts: ORDER.map((lane) => lanes[lane].length) };
-  }
-
-  function inside(point) {
-    // Keep marks clear of the edges by pulling them toward the centre.
-    const [a, b, c] = ORDER.map((lane) => LANES[lane].corner);
-    const area = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]);
-    const u = ((b[1] - c[1]) * (point[0] - c[0]) + (c[0] - b[0]) * (point[1] - c[1])) / area;
-    const v = ((c[1] - a[1]) * (point[0] - c[0]) + (a[0] - c[0]) * (point[1] - c[1])) / area;
-    const least = Math.min(u, v, 1 - u - v);
-    return least >= 0.09 ? point : mix(point, CENTER, Math.min(1, (0.09 - least) / (1 / 3 - least)));
-  }
-
-  function claimPositions(claims, at) {
-    const points = claims.map((claim, index) => {
-      const seen = [...new Set(bearing(claim).map((e) => e.source_id))]
-        .map((id) => at.get(id))
-        .filter(Boolean);
-      if (!seen.length) return null;
-      const mean = seen
-        .reduce((sum, p) => [sum[0] + p[0], sum[1] + p[1]], [0, 0])
-        .map((value) => value / seen.length);
-      // One sighting cannot fix a point: it stays near its only source.
-      const pulled = mix(mean, CENTER, seen.length === 1 ? 0.3 : 0.12);
-      return inside([pulled[0] + (index % 3) - 1, pulled[1] + (index % 2)]);
-    });
-    for (let round = 0; round < 80; round++)
-      for (let i = 0; i < points.length; i++)
-        for (let j = i + 1; j < points.length; j++) {
-          if (!points[i] || !points[j]) continue;
-          const apart = distance(points[i], points[j]) || 0.01;
-          if (apart >= 34) continue;
-          const push = (34 - apart) / 2 / apart;
-          const dx = (points[i][0] - points[j][0] || 0.5) * push,
-            dy = (points[i][1] - points[j][1] || 0.3) * push;
-          points[i] = inside([points[i][0] + dx, points[i][1] + dy]);
-          points[j] = inside([points[j][0] - dx, points[j][1] - dy]);
-        }
-    return points;
-  }
-
-  function layout(sources, claims) {
-    const placed = sourcePositions(sources);
-    return { ...placed, points: claimPositions(claims, placed.at) };
-  }
-
-  function describe(sources, claims) {
-    const count = (status) => claims.filter((c) => known(c.status) === status).length;
-    return `${sources.length} sources and ${claims.length} claims: ${Object.keys(STATUS)
-      .filter(count)
-      .map((status) => `${count(status)} ${STATUS[status].toLowerCase()}`)
-      .join(", ") || "none checked yet"}.`;
-  }
-
-  function svg(sources, claims, { interactive = true, animate = false } = {}) {
-    const { at, labelled, counts, points } = layout(sources, claims);
-    const used = new Set(claims.flatMap((c) => bearing(c).map((e) => e.source_id)));
-    const lines = [],
-      marks = [];
-    claims.forEach((claim, index) => {
-      const point = points[index];
-      if (!point) return;
-      const [x, y] = point.map((n) => n.toFixed(1));
-      for (const e of bearing(claim)) {
-        const from = at.get(e.source_id);
-        if (from)
-          lines.push(
-            `<path class="sight ${e.stance === "weakens" ? "weakens" : "supports"}" data-claim="${index}" data-source="${esc(e.source_id)}" d="M${from[0].toFixed(1)} ${from[1].toFixed(1)}L${x} ${y}" pathLength="1"/>`,
-          );
-      }
-      const status = known(claim.status);
-      marks.push(
-        `<g class="claim-point ${status}" data-claim="${index}"${interactive ? ` role="button" tabindex="0" aria-label="${esc(`${STATUS[status]}: ${claim.claim}`)}"` : ""}><circle class="hit" cx="${x}" cy="${y}" r="16"/><circle class="halo" cx="${x}" cy="${y}" r="12"/>${markShape(status, x, y, 7.5)}</g>`,
+    const claims = map?.claims || [];
+    const { rows, keys } = levels(claims.map(([, level, count]) => [level, count]));
+    const counts = rows.map(({ key }) => keys.filter((k) => k === key).length);
+    const most = Math.max(1, ...counts);
+    const high = 60 / Math.max(4, rows.length),
+      top = (60 - high * rows.length) / 2;
+    const bars = rows.map(({ key }, i) => {
+      const y = (top + i * high + 2.5).toFixed(1),
+        h = (high - 5).toFixed(1);
+      const bar = (width, name) =>
+        `<rect class="${name}" x="1" y="${y}" width="${width.toFixed(1)}" height="${h}" rx="${(h / 2).toFixed(1)}"/>`;
+      const contested = claims.filter(([status], n) => keys[n] === key && status === "contested").length;
+      const full = counts[i] ? 10 + (counts[i] / most) * 64 : 0;
+      return (
+        bar(74, "track") +
+        (full ? bar(full, "supported") : "") +
+        (contested ? bar(Math.max(10, (full * contested) / counts[i]), "contested") : "")
       );
     });
-    const stations = sources
-      .map((s, index) => {
-        const p = at.get(idOf(s, index));
-        const [x, y] = p.map((n) => Number(n.toFixed(1)));
-        const cited = used.has(s.source_id);
-        const out = mix(CENTER, p, 1 + 21 / distance(CENTER, p));
-        return `<g class="station${cited ? " used" : ""}" data-source="${esc(s.source_id)}" data-index="${index}">${interactive ? `<circle class="hit" cx="${x}" cy="${y}" r="13"/>` : `<title>${esc(s.title)}</title>`}<circle class="dot" cx="${x}" cy="${y}" r="${cited ? 5 : 4}"/>${cited ? `<text x="${out[0].toFixed(1)}" y="${(out[1] + 5).toFixed(1)}" text-anchor="middle">${index + 1}</text>` : ""}</g>`;
-      })
-      .join("");
-    const labels = ORDER.map((lane, n) => {
-      const [x, y, anchor] = LANES[lane].text;
-      return `<text class="lane-name" x="${x}" y="${y}" text-anchor="${anchor}">${LANES[lane].label}${counts[n] ? ` <tspan>${counts[n]}</tspan>` : ""}</text>`;
-    }).join("");
-    return `<svg class="evidence-map${animate ? " animate" : ""}" viewBox="0 0 ${WIDTH} ${HEIGHT}" role="${interactive ? "group" : "img"}" aria-label="Evidence map. ${esc(describe(sources, claims))}"><path class="frame" d="${outline(1)}"/><path class="sweep" d="${outline(1)}" pathLength="1"/>${[0.66, 0.33].map((scale) => `<path class="band" d="${outline(scale)}"/>`).join("")}${lines.join("")}${stations}${labelled || !sources.length ? labels : ""}${marks.join("")}</svg>`;
+    return `<svg class="map-thumb${map ? "" : " blank"}${kind ? ` ${kind}` : ""}" viewBox="0 0 76 60" aria-hidden="true">${bars.join("")}</svg>`;
   }
 
+  function layout(sources, claims, { width = 520, questions = [] } = {}) {
+    const { rows, keys } = levels(claims.map((claim) => [levelOf(claim), backing(claim)]));
+    const asked = (claim) =>
+      questions[claim.question - 1] ? claim.question - 1 : questions.length;
+    const stray = questions.length && claims.some((c) => asked(c) === questions.length);
+    let names = [...questions.map((text) => ({ text })), ...(stray ? [{ text: "Other claims" }] : [])];
+    // Columns need room for their name and three points side by side.
+    const split = questions.length > 1 && (width - 2 * INSET) / names.length >= 3 * STEP;
+    if (!split) names = [{ text: "" }];
+    const wide = (width - 2 * INSET) / names.length;
+    const across = Math.max(1, Math.floor(wide / STEP));
+    const order = claims
+      .map((claim, i) => i)
+      .sort(
+        (a, b) =>
+          asked(claims[a]) - asked(claims[b]) ||
+          (claims[b].status === "contested") - (claims[a].status === "contested") ||
+          backing(claims[b]) - backing(claims[a]),
+      );
+    const points = [];
+    let y = 0;
+    const bands = rows.map(({ key, label }) => {
+      const cells = names.map((_, n) =>
+        order.filter((i) => keys[i] === key && (!split || asked(claims[i]) === n)),
+      );
+      const deep = Math.max(1, ...cells.map((cell) => Math.ceil(cell.length / across)));
+      const band = { key, label, y, height: HEAD + deep * STEP + 8, count: cells.flat().length };
+      cells.forEach((cell, n) => {
+        // One group reads from the left; columns gather around their own middle.
+        const span = split ? Math.min(across, cell.length) * STEP : across * STEP;
+        const left = split ? INSET + wide * n + (wide - span) / 2 : INSET;
+        cell.forEach((i, k) => {
+          points[i] = [
+            left + ((k % across) + 0.5) * STEP,
+            y + HEAD + (Math.floor(k / across) + 0.5) * STEP,
+          ];
+        });
+      });
+      y += band.height + GAP;
+      return band;
+    });
+    const columns = split
+      ? names.map(({ text }, n) => ({ text, x: INSET + wide * (n + 0.5), y: y + 14, wide }))
+      : [];
+    if (split) y += 30;
+    const title = y + 24;
+    // Sources close up a little when that keeps them on one line.
+    const room = width - INSET;
+    const pitch = Math.max(STEP, Math.min(STEP + 3, room / Math.max(1, sources.length)));
+    const gap = pitch * sources.length <= room ? pitch : STEP + 3;
+    const line = Math.max(1, Math.floor(room / gap + 0.001));
+    const chips = sources.map((_, i) => [
+      INSET + ((i % line) + 0.5) * gap - 2,
+      title + 24 + Math.floor(i / line) * (STEP + 3),
+    ]);
+    const height = sources.length ? chips.at(-1)[1] + 18 : y;
+    return { width, height, bands, points, columns, chips, title };
+  }
+  function describe(sources, claims) {
+    const counts = Object.keys(STATUS)
+      .map((status) => [status, claims.filter((c) => known(c.status) === status).length])
+      .filter(([, count]) => count)
+      .map(([status, count]) => `${count} ${STATUS[status].toLowerCase()}`);
+    return `${sources.length} sources, ${claims.length} claims${counts.length ? `: ${counts.join(", ")}` : ""}.`;
+  }
+
+  function svg(sources, claims, options = {}) {
+    const place = layout(sources, claims, options);
+    const { width, height, bands, points, columns, chips, title } = place;
+    const used = new Set(claims.flatMap((c) => bearing(c).map((e) => e.source_id)));
+    const move = ([x, y]) => `transform="translate(${x.toFixed(1)} ${y.toFixed(1)})"`;
+    const levelsDrawn = bands
+      .map(
+        (band, i) =>
+          `<g class="band"><rect x="0" y="${band.y}" width="${width}" height="${band.height}" rx="14" fill-opacity="${[0.08, 0.055, 0.035, 0.02, 0.012][bands.length === 3 && i ? i + 1 : i]}"/><text x="14" y="${band.y + 21}">${band.label} <tspan>${band.count || ""}</tspan></text></g>`,
+      )
+      .join("");
+    const heads = columns
+      .map(
+        ({ text, x, y, wide }, n) =>
+          `<g class="column" data-question="${n}" role="button" tabindex="-1" aria-label="${esc(text)}"><rect class="hit" x="${(x - wide / 2).toFixed(1)}" y="${y - 16}" width="${wide.toFixed(1)}" height="28" rx="14"/><text x="${x.toFixed(1)}" y="${y + 3}" text-anchor="middle">${text === "Other claims" ? "Other" : `${wide >= 84 ? "Question " : "Q"}${n + 1}`}</text></g>`,
+      )
+      .join("");
+    const stations = sources
+      .map((s, index) => {
+        const cited = used.has(s.source_id);
+        return `<g class="station${cited ? " used" : ""}" data-index="${index}" role="button" tabindex="-1" aria-label="${esc(`Source ${index + 1}: ${s.title || "Untitled source"}`)}" ${move(chips[index])}><circle class="hit" r="13.5"/><circle class="dot" r="11"/><text y="4" text-anchor="middle">${index + 1}</text></g>`;
+      })
+      .join("");
+    const marks = claims
+      .map((claim, index) => {
+        const status = known(claim.status);
+        const r = 6.5 + 1.4 * Math.min(3, Math.max(0, backing(claim) - 1));
+        return `<g class="claim-point ${status}" data-claim="${index}" role="button" tabindex="-1" aria-label="${esc(`${STATUS[status]}: ${claim.claim}`)}" ${move(points[index])}><circle class="hit" r="12"/><circle class="halo" r="${r + 3.5}"/>${markShape(status, r)}</g>`;
+      })
+      .join("");
+    return `<svg class="evidence-map" viewBox="0 0 ${width} ${height.toFixed(0)}" role="group" aria-label="Evidence map. ${esc(describe(sources, claims))}">${levelsDrawn}${heads}${sources.length ? `<text class="floor" x="14" y="${title}">Sources <tspan>${sources.length}</tspan></text>` : ""}<g class="sights"></g>${stations}${marks}</svg>`;
+  }
+
+  const RESTING = "Choose a claim or a source to see what connects them.";
   function mount(host, sources, claims, options = {}) {
-    host.innerHTML =
-      svg(sources, claims, options) +
-      (options.interactive === false
-        ? ""
-        : '<p class="map-reading"></p>');
-    const drawing = host.querySelector("svg"),
-      reading = host.querySelector(".map-reading");
-    const resting = options.caption || "Choose a claim or a source to see what connects them.";
-    if (!reading) return { select() {} };
-    let selected = null;
+    host.mapObserver?.disconnect();
+    host.innerHTML = '<div class="map-drawing"></div><p class="map-reading"></p>';
+    const [frame, reading] = host.children;
+    const questions = options.questions || [];
+    const nameOf = (claim, i) => claim.claim_id || `n${i}`;
+    let drawing,
+      place,
+      width = 0,
+      selected = null;
+
+    /* Lines from claims to the sources that bear on them. */
+    function connect(indexes, only) {
+      const lines = indexes.flatMap((i) => {
+        const seen = new Set();
+        return bearing(claims[i]).flatMap((e) => {
+          const s = sources.findIndex((source) => source.source_id && source.source_id === e.source_id);
+          if (s < 0 || (only !== undefined && s !== only) || seen.has(s + e.stance)) return [];
+          seen.add(s + e.stance);
+          const [x, y] = place.points[i],
+            [chip, v] = place.chips[s];
+          // A source that speaks for and against a claim shows both lines.
+          const u = chip + (e.stance === "weakens" ? 4 : 0);
+          const bend = (v - y) * 0.55;
+          return `<path class="sight ${e.stance}" d="M${x.toFixed(1)} ${y.toFixed(1)}C${x.toFixed(1)} ${(y + bend).toFixed(1)} ${u.toFixed(1)} ${(v - bend).toFixed(1)} ${u.toFixed(1)} ${(v - 11).toFixed(1)}"/>`;
+        });
+      });
+      drawing.querySelector(".sights").innerHTML = lines.join("");
+    }
+    function light(lit, on, { source, question } = {}) {
+      drawing.classList.toggle("focused", Boolean(lit));
+      const ids = new Set((on || []).flatMap((i) => bearing(claims[i]).map((e) => e.source_id)));
+      drawing.querySelectorAll(".claim-point").forEach((n) => {
+        n.classList.toggle("lit", Boolean(lit?.has(Number(n.dataset.claim))));
+        n.classList.toggle("on", Boolean(on?.includes(Number(n.dataset.claim))));
+      });
+      drawing.querySelectorAll(".station").forEach((n) => {
+        const index = Number(n.dataset.index);
+        n.classList.toggle("on", source === undefined ? ids.has(sources[index].source_id) : index === source);
+      });
+      drawing
+        .querySelectorAll(".column")
+        .forEach((n) => n.classList.toggle("on", Number(n.dataset.question) === question));
+    }
     function show(index) {
       const claim = claims[index];
-      drawing.classList.toggle("focused", Boolean(claim));
-      const ids = new Set(bearing(claim).map((e) => e.source_id));
-      drawing
-        .querySelectorAll("[data-claim]")
-        .forEach((n) => n.classList.toggle("on", Number(n.dataset.claim) === index));
-      drawing
-        .querySelectorAll(".station")
-        .forEach((n) => n.classList.toggle("on", ids.has(n.dataset.source)));
+      light(claim && new Set([index]), claim && [index]);
+      connect(claim ? [index] : []);
       reading.innerHTML = claim
         ? `${statusMark(claim.status)}<span>${esc(claim.claim)}</span>`
-        : esc(resting);
+        : esc(options.caption || RESTING);
     }
     /* A source lights every claim it bears on, for or against. */
     function showSource(index) {
       const id = sources[index].source_id;
-      const met = new Set(
-        claims.flatMap((claim, n) => (id && bearing(claim).some((e) => e.source_id === id) ? [n] : [])),
+      const met = claims.flatMap((claim, n) =>
+        id && bearing(claim).some((e) => e.source_id === id) ? [n] : [],
       );
-      drawing.classList.add("focused");
-      drawing.querySelectorAll(".claim-point").forEach((n) =>
-        n.classList.toggle("on", met.has(Number(n.dataset.claim))),
-      );
-      drawing.querySelectorAll(".sight").forEach((n) => n.classList.toggle("on", n.dataset.source === id));
-      drawing.querySelectorAll(".station").forEach((n) =>
-        n.classList.toggle("on", Number(n.dataset.index) === index),
-      );
-      reading.innerHTML = `<b>${index + 1}</b><span>${esc(sources[index].title || "Untitled source")}<small>${met.size ? `Bears on ${met.size} claim${met.size === 1 ? "" : "s"}` : "Read, but no claim rests on it"}</small></span>`;
+      light(new Set(met), null, { source: index });
+      connect(met, index);
+      reading.innerHTML = `<b>${index + 1}</b><span>${esc(sources[index].title || "Untitled source")}<small>${met.length ? `Bears on ${met.length} claim${met.length === 1 ? "" : "s"}` : "Read, but no claim rests on it"}</small></span>`;
     }
-    const station = (event) => event.target.closest(".station");
-    drawing.addEventListener("pointerover", (event) => {
-      if (station(event)) showSource(Number(station(event).dataset.index));
-      else if (!event.target.closest(".claim-point")) show(selected);
-    });
-    drawing.addEventListener("click", (event) => {
-      if (station(event)) options.onSource?.(Number(station(event).dataset.index));
-    });
-    const at = (event) => {
-      const node = event.target.closest(".claim-point");
-      return node ? Number(node.dataset.claim) : null;
+    function showQuestion(n) {
+      const met = claims.flatMap((claim, i) =>
+        (questions[claim.question - 1] ? claim.question - 1 : questions.length) === n ? [i] : [],
+      );
+      light(new Set(met), null, { question: n });
+      connect([]);
+      reading.innerHTML = `<span>${esc(place.columns[n].text)}<small>${met.length ? `${met.length} claim${met.length === 1 ? "" : "s"}` : "No claim reached this question"}</small></span>`;
+    }
+    const markOf = (event) => event.target.closest(".claim-point, .station, .column");
+    function preview(node) {
+      if (!node) show(selected);
+      else if (node.dataset.claim) show(Number(node.dataset.claim));
+      else if (node.dataset.index) showSource(Number(node.dataset.index));
+      else showQuestion(Number(node.dataset.question));
+    }
+    function choose(node) {
+      if (node.dataset.claim) {
+        selected = Number(node.dataset.claim);
+        options.onSelect?.(selected);
+      } else if (node.dataset.index) options.onSource?.(Number(node.dataset.index));
+      else options.onQuestion?.(Number(node.dataset.question));
+    }
+    const middle = (node) => {
+      const box = node.querySelector(".hit").getBoundingClientRect();
+      return [box.x + box.width / 2, box.y + box.height / 2];
     };
-    drawing.addEventListener("pointerover", (event) => at(event) !== null && show(at(event)));
-    drawing.addEventListener("pointerleave", () => show(selected));
-    drawing.addEventListener("focusin", (event) => at(event) !== null && show(at(event)));
-    drawing.addEventListener("focusout", () => show(selected));
-    const choose = (index) => {
-      selected = index;
-      show(index);
-      options.onSelect?.(index);
-    };
-    drawing.addEventListener("click", (event) => at(event) !== null && choose(at(event)));
-    drawing.addEventListener("keydown", (event) => {
-      if (!["Enter", " "].includes(event.key) || at(event) === null) return;
+    /* The map is one stop for the Tab key. Arrows move to the nearest mark that way. */
+    function step(node, [dx, dy]) {
+      const [x, y] = middle(node);
+      let best = null,
+        least = Infinity;
+      for (const other of drawing.querySelectorAll("[role=button]")) {
+        const [u, v] = middle(other);
+        const ahead = (u - x) * dx + (v - y) * dy,
+          aside = Math.abs((u - x) * dy) + Math.abs((v - y) * dx);
+        if (other === node || ahead < 4 || ahead + aside * 2.5 >= least) continue;
+        least = ahead + aside * 2.5;
+        best = other;
+      }
+      best?.focus({ preventScroll: true });
+    }
+    const WAYS = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+    function rove(node) {
+      drawing.querySelector('[tabindex="0"]')?.setAttribute("tabindex", "-1");
+      node?.setAttribute("tabindex", "0");
+    }
+    frame.addEventListener("pointerover", (event) => preview(markOf(event)));
+    frame.addEventListener("pointerleave", () => show(selected));
+    frame.addEventListener("focusin", (event) => {
+      rove(markOf(event));
+      preview(markOf(event));
+    });
+    frame.addEventListener("focusout", () => show(selected));
+    frame.addEventListener("click", (event) => markOf(event) && choose(markOf(event)));
+    frame.addEventListener("keydown", (event) => {
+      const node = markOf(event);
+      if (!node || !(WAYS[event.key] || ["Enter", " "].includes(event.key))) return;
       event.preventDefault();
-      choose(at(event));
+      if (WAYS[event.key]) step(node, WAYS[event.key]);
+      else choose(node);
     });
-    show(null);
+
+    function draw() {
+      width = Math.round(Math.max(240, frame.clientWidth || 520));
+      place = layout(sources, claims, { width, questions });
+      frame.innerHTML = svg(sources, claims, { width, questions });
+      drawing = frame.firstElementChild;
+      rove(drawing.querySelector(".claim-point, .station"));
+      show(selected);
+    }
+    draw();
+    /* Claims travel from where they last stood; new ones rise into place. */
+    const before = host.mapPlaces;
+    host.mapPlaces = new Map(claims.map((claim, i) => [nameOf(claim, i), place.points[i]]));
+    if (options.animate)
+      drawing.querySelectorAll(".claim-point").forEach((node, n) => {
+        const i = Number(node.dataset.claim);
+        const [x, y] = place.points[i];
+        const from = before?.get(nameOf(claims[i], i));
+        const [u, v] = from || [x, place.title];
+        if (matchMedia("(prefers-reduced-motion: reduce)").matches || window.NoevraWorkspace?.reducedMotion()) return;
+        node.animate(
+          [
+            { transform: `translate(${u}px, ${v}px)`, opacity: from ? 1 : 0 },
+            { transform: `translate(${x}px, ${y}px)`, opacity: 1 },
+          ],
+          { duration: 700, delay: from ? 0 : n * 18, easing: "cubic-bezier(0.25, 0.8, 0.25, 1)", fill: "backwards" },
+        );
+      });
+    host.mapObserver = new ResizeObserver(() => {
+      if (frame.clientWidth && Math.abs(frame.clientWidth - width) > 1) draw();
+    });
+    host.mapObserver.observe(frame);
     return {
       select(index) {
         selected = index;

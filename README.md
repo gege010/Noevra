@@ -21,7 +21,7 @@ A research agent that runs on your computer and writes cited reports in which ev
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/report-dark.webp">
-  <img src="docs/images/report-light.webp" alt="A finished Noevra report on working from home: the question, 42 supported and 3 contested claims, the written answer with numbered citations, and a triangular map of the evidence">
+  <img src="docs/images/report-light.webp" alt="A finished Noevra report on working from home: the question, 42 supported and 3 contested claims, the written answer with numbered citations, and a map of the evidence with the surest claims at the top">
 </picture>
 
 ## Why Noevra
@@ -37,10 +37,10 @@ Most research assistants give you an answer with links. You still have to find o
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/evidence-dark.webp">
-  <img src="docs/images/evidence-light.webp" alt="The evidence view: a triangle with sources along its sides and claims inside, next to a contested claim with the quoted passages for and against it">
+  <img src="docs/images/evidence-light.webp" alt="The evidence view: claims as points on four levels of certainty, with lines from a contested claim to its sources, next to the quoted passages for and against it">
 </picture>
 
-Sources stand on the edge of the triangle, one corner for each direction of the search. Lines join each claim to the sources that bear on it. Choose any point to see what connects them, and read the quoted passages beside it.
+Every point is a claim. The higher it stands, the surer it is, and the larger it is, the more independent sources hold it up. The sources lie underneath. Choose any point to see which of them support it and which weaken it, and read the quoted passages beside it.
 
 ## Quick start
 

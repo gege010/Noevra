@@ -2,65 +2,77 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { layout, svg, thumb } = require("../src/static/evidence-map.js");
 
-const lanes = ["primary", "independent", "counter"];
-const sources = Array.from({ length: 30 }, (_, i) => ({
-  source_id: `S-${i + 1}`,
-  title: `Source ${i + 1}`,
-  lane: lanes[i % 3],
-}));
-const claim = (ids, status = "supported") => ({
+const sources = Array.from({ length: 30 }, (_, i) => ({ source_id: `S-${i + 1}`, title: `Source ${i + 1}` }));
+const claim = (ids, status = "supported", level = null, question = 1) => ({
   claim: "A claim",
   status,
+  question,
+  certainty: level && { level },
   evidence: ids.map((id) => ({ source_id: id, stance: "supports" })),
 });
-const center = [320, 346];
-const away = (p) => Math.hypot(p[0] - center[0], p[1] - center[1]);
+const bandOf = (place, i) =>
+  place.bands.find((b) => place.points[i][1] > b.y && place.points[i][1] < b.y + b.height).label;
 
-test("a claim seen from every lane sits nearer the middle than one with a single source", () => {
-  const { points } = layout(sources, [claim(["S-1", "S-2", "S-3"]), claim(["S-1"])]);
-  assert.ok(away(points[0]) < away(points[1]));
+test("a surer claim stands higher, and an unrated one is never given a level", () => {
+  const place = layout(sources, [
+    claim(["S-1"], "supported", "very low"),
+    claim(["S-1"], "supported", "high"),
+    claim(["S-1", "S-2", "S-3"]),
+  ]);
+  assert.ok(place.points[1][1] < place.points[0][1]);
+  assert.deepEqual([0, 1, 2].map((i) => bandOf(place, i)), ["Very low certainty", "High certainty", "Not rated"]);
 });
 
-test("claims never overlap and stay inside the triangle", () => {
-  const { points } = layout(sources, Array.from({ length: 14 }, () => claim(["S-1", "S-2"])));
-  points.forEach((p, i) => {
-    assert.ok(p[1] > 52 && p[1] < 498);
-    points.slice(i + 1).forEach((q) => assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) > 20));
-  });
-});
-
-test("claims without a matched source are not drawn as if they had one", () => {
-  assert.equal(layout(sources, [claim([])]).points[0], null);
-  assert.ok(!svg(sources, [claim([], "unverified")]).includes("claim-point"));
-});
-
-test("source and claim text cannot inject markup into the map", () => {
-  const html = svg(
-    [{ source_id: "S-1", title: "<img src=x>", lane: "primary" }],
-    [{ ...claim(["S-1"]), claim: '"><script>x</script>' }],
+test("without ratings claims stand by their independent sources", () => {
+  const shared = { ...claim(["S-1", "S-2", "S-3"]), independent: 1 };
+  const place = layout(sources, [claim(["S-1", "S-2", "S-3"]), claim(["S-1"]), shared, claim([], "unverified")]);
+  assert.deepEqual(
+    [0, 1, 2, 3].map((i) => bandOf(place, i)),
+    ["Three or more sources", "One source", "One source", "No confirmed passage"],
   );
-  assert.ok(!html.includes("<img") && !html.includes("<script>"));
 });
 
-test("a passage that does not settle a claim is not drawn as a sightline", () => {
+test("points never overlap and stay inside the drawing at every width", () => {
+  const many = Array.from({ length: 60 }, (_, i) => claim(["S-1"], "supported", "low", 1 + (i % 5)));
+  for (const width of [240, 320, 476, 640]) {
+    const { points, height, columns } = layout(sources, many, { width, questions: ["a", "b", "c", "d", "e"] });
+    assert.equal(columns.length, width >= 400 ? 5 : 0);
+    points.forEach((p, i) => {
+      assert.ok(p[0] >= 12 && p[0] <= width - 12 && p[1] < height);
+      points.slice(i + 1).forEach((q) => assert.ok(Math.hypot(p[0] - q[0], p[1] - q[1]) >= 23.9));
+    });
+  }
+});
+
+test("claims outside every sub-question get a column of their own", () => {
+  const { columns, points } = layout(sources, [claim(["S-1"], "supported", "low", 0), claim(["S-1"], "supported", "low", 1)], {
+    questions: ["a", "b"],
+  });
+  assert.equal(columns.at(-1).text, "Other claims");
+  assert.ok(points[0][0] > points[1][0]);
+});
+
+test("source, question and claim text cannot inject markup into the map", () => {
+  const html = svg(
+    [{ source_id: "S-1", title: '"><img src=x>' }],
+    [{ ...claim(["S-1"]), claim: '"><script>x</script>' }],
+    { questions: ["<b>one</b>", "two"] },
+  );
+  assert.ok(!html.includes("<img") && !html.includes("<script>") && !html.includes("<b>"));
+});
+
+test("a source counts as used only when a passage settles something", () => {
   const drawn = svg(sources, [
     { claim: "x", status: "supported", evidence: [
       { source_id: "S-1", stance: "supports" }, { source_id: "S-2", stance: "neutral" } ] },
   ]);
-  assert.equal(drawn.match(/class="sight/g).length, 1);
+  assert.equal(drawn.match(/class="station used"/g).length, 1);
 });
 
-test("a library map draws one mark per located claim and stays empty without a report", () => {
-  const drawn = thumb({ lanes, claims: [["supported", [0, 1], []], ["contested", [0], [2]], ["unverified", [], []]] });
-  assert.equal(drawn.match(/class="sight/g).length, 4);
-  assert.equal(drawn.match(/<g class=/g).length, 2);
+test("a library map shows the levels that hold claims and stays empty without a report", () => {
+  const drawn = thumb({ claims: [["supported", "high", 2], ["contested", "low", 1], ["supported", "low", 1]] });
+  assert.equal(drawn.match(/class="supported"/g).length, 2);
+  assert.equal(drawn.match(/class="contested"/g).length, 1);
   assert.ok(thumb(null, "stopped").includes("blank stopped"));
-  assert.ok(!thumb(null).includes("sight"));
-});
-
-test("every status is drawn with a valid path, wherever the claim lands", () => {
-  for (const status of ["supported", "contested", "unverified", "stale"]) {
-    const drawn = svg(sources, [claim(["S-1", "S-2"], status)]);
-    for (const [, d] of drawn.matchAll(/ d="([^"]*)"/g)) assert.ok(!/\d\.\d+\.\d/.test(d), d);
-  }
+  assert.ok(!thumb(null).includes("supported"));
 });

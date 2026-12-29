@@ -388,14 +388,10 @@ async function loadProviders() {
 
 /* The evidence map on the first page: the latest report, or an explained example. */
 const EXAMPLE = (() => {
-  const lanes = ["primary", "independent", "counter"];
-  const sources = Array.from({ length: 15 }, (_, i) => ({
-    source_id: `S-${i}`,
-    lane: lanes[i % 3],
-    title: "Example source",
-  }));
-  const claim = (status, text, ...evidence) => ({
+  const sources = Array.from({ length: 9 }, (_, i) => ({ source_id: `S-${i}`, title: "Example source" }));
+  const claim = (status, level, text, ...evidence) => ({
     status,
+    certainty: { level },
     claim: text,
     evidence: evidence.map((n) => ({
       source_id: `S-${Math.abs(n)}`,
@@ -405,10 +401,12 @@ const EXAMPLE = (() => {
   return {
     sources,
     claims: [
-      claim("supported", "Backed from three directions, so it sits in the middle.", 0, 1, 4, 2, 3),
-      claim("contested", "Dashed lines are sources that weaken a claim.", 6, 9, -5, -8),
-      claim("supported", "Seen by one source only, so it stays at the edge.", 7),
-      claim("supported", "Two original studies agree. Nobody independent has checked.", 12, 6),
+      claim("supported", "high", "Several strong, independent studies agree, so it stands at the top.", 0, 1, 2, 4),
+      claim("supported", "moderate", "Two good studies agree, with a doubt or two left.", 3, 5),
+      claim("supported", "moderate", "A second finding of the same kind.", 1, 3),
+      claim("contested", "low", "Sources disagree. Dashed lines lead to the ones that weaken it.", 4, 6, -5, -7),
+      claim("supported", "very low", "One small study, so it stays near the ground.", 8),
+      claim("supported", "very low", "Nobody else has checked this yet.", 6),
     ],
   };
 })();
@@ -437,7 +435,7 @@ async function renderHomeMap() {
       caption: "Example map. Choose a claim.",
     });
     note.innerHTML =
-      "<h2>How to read a report's map</h2><p>Sources stand on the sides. Claims sit between the sources that bear on them. The closer to the middle, the more directions a claim holds from.</p>";
+      "<h2>How to read a report's map</h2><p>Every point is a claim. The higher it stands, the surer it is. The larger it is, the more independent sources hold it up.</p>";
   }
 }
 

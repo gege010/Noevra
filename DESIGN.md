@@ -4,9 +4,9 @@
 
 A quiet page for serious reading. The interface stays neutral and spacious so the question, the report and its evidence are the only things that speak. It should feel like a precise instrument: clean, calm and finished.
 
-The one bold element is the **evidence map**. Sources stand on the sides of a triangle, one corner per search lane, and a claim sits where their sightlines meet. The logo is the same triangle. Nothing else on the page competes with it.
+The one bold element is the **evidence map**. Every claim is a point, and the surer it is, the higher it stands. Sources lie underneath, and lines join them to the claims they bear on. Nothing else on the page competes with it.
 
-The mark carries the brand: a triangle with a point inside it. It is the logo, the browser icon, the lock screen, and in miniature every report's own map. While agents work, the point in the logo visits the three corners it is weighing.
+The mark carries the brand: the letter N, whose last stroke holds up a point. The point is a claim, as on the map, and the letter is what holds it up. It is the logo, the browser icon and the lock screen. While agents work, the point lifts off and comes back to rest. The point is the accent colour; on the blue tile everything is white.
 
 The interface follows Apple's Human Interface Guidelines where they apply to a web page: controls float above content, one prominent action per area, grouped lists for settings, menus for what is not needed at first, sheets and a tab bar on phones.
 
@@ -44,9 +44,9 @@ Blue means "you can act on this". Status colours belong to claims, and each stat
 
 - **Glass.** Navigation and tools sit in floating capsules that blur what passes beneath them. The bar behind them has no edge; the page fades out under it. Glass is only for these controls, never for content. It turns solid when the device asks for less transparency.
 - **Question field.** The first page is one centred field with one row of controls: add, depth, model and start. The add menu holds documents and instructions, which appear in the field once they are used. The latest report and its map follow below; a first visit shows three example questions and an example map instead.
-- **Evidence map** (`evidence-map.js`). A filled point on the edge is a source a claim used, with its reference number; a hollow one was read but not used. Lines appear only for passages that support or weaken. Pointing at a claim or a source lights its sightlines; choosing a source opens it.
-- **Small map** (`thumb`). The same drawing for a library row, from the `map` field of the job list. A stopped run is an empty dashed triangle.
-- **Lane mark** (`laneMark`). A triangle with one corner marked.
+- **Evidence map** (`evidence-map.js`). Four levels of certainty, and a fifth for claims that were not rated. Before a run rates its claims, and in older reports, the levels count independent sources instead. A larger point has more independent sources. Columns are the sub-questions where there is room, otherwise the points stand in one group. A numbered source with a dark number was used; a faint one was read only. Pointing at a claim, a source or a question lights what belongs to it; lines are solid for support and dashed where a source weakens. The map is one Tab stop, and arrow keys move to the nearest mark.
+- **Small map** (`thumb`). A bar for each level, as long as its share of the claims, with contested ones in their colour. It comes from the `map` field of the job list. A stopped run has dashed, empty bars.
+- **Lane mark** (`laneMark`). Three points in a row, one for each direction of the search, with one marked.
 - **Segmented control.** Depth, report views and short settings share it. A `<select data-segments>` with a few fixed options becomes one; the native select always holds the value. Longer lists open as a menu.
   The selection is one surface that slides to the new choice.
 - **Quick search** (`#palette`). Reports and actions from one field, opened by Ctrl or Cmd K. `/` goes to the field of the page.
