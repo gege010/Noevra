@@ -293,17 +293,15 @@
           code_challenge_method: "S256",
         };
         if (provider === "openai") {
-          let host = localStorage.getItem("noevra_host_id");
-          if (!host) {
-            host = crypto.randomUUID();
-            localStorage.setItem("noevra_host_id", host);
-          }
+          const host = root.NoevraOAuth.hostId(localStorage.getItem("noevra_host_id"));
+          localStorage.setItem("noevra_host_id", host);
+          // The name belongs to the first registration only.
+          if (params.client_id === "dynamic_agent_client") params.agent_name_hint = "Noevra";
           Object.assign(params, {
             nonce: pending.nonce,
             scope:
               "openid profile email offline_access resource.invoke chatgpt.tokens.use.direct",
             resource: "https://api.openai.com/v1",
-            agent_name_hint: "Noevra",
             ext_agent_host_id: host,
           });
         } else

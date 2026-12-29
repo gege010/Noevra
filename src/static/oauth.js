@@ -38,7 +38,11 @@
     });
     return url.href;
   }
-  const api = { createPKCE, validatePending, authorizationUrl };
+  /* OpenAI accepts the identifier of this computer only as a URN; earlier versions kept a bare UUID. */
+  function hostId(kept) {
+    return "urn:uuid:" + (kept || crypto.randomUUID()).replace(/^urn:uuid:/, "");
+  }
+  const api = { createPKCE, validatePending, authorizationUrl, hostId };
   if (typeof module !== "undefined" && module.exports) module.exports = api;
   else root.NoevraOAuth = api;
 })(typeof window === "undefined" ? {} : window);

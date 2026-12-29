@@ -4,6 +4,7 @@ const {
   createPKCE,
   validatePending,
   authorizationUrl,
+  hostId,
 } = require("../src/static/oauth.js");
 
 test("PKCE uses independent random states and a verifiable S256 challenge", async () => {
@@ -45,4 +46,11 @@ test("authorization URL contains a challenge, never its verifier or key", async 
   assert.equal(url.searchParams.get("state"), pending.state);
   assert.ok(!url.href.includes(pending.verifier));
   assert.equal(url.searchParams.get("callback_url"), "http://localhost:8013/");
+});
+
+test("the host identifier is a URN, and one kept as a bare UUID stays the same host", () => {
+  const uuid = "5de4013f-5540-414a-9c2a-e778837e117b";
+  assert.match(hostId(null), /^urn:uuid:[0-9a-f-]{36}$/);
+  assert.equal(hostId(uuid), `urn:uuid:${uuid}`);
+  assert.equal(hostId(`urn:uuid:${uuid}`), `urn:uuid:${uuid}`);
 });
