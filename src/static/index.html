@@ -360,48 +360,29 @@
             </select>
           </div>
           <div class="field">
-            <label for="modelSearch">Find a model</label
-            ><input
-              id="modelSearch"
-              type="search"
-              placeholder="Search available models"
-              autocomplete="off"
-            />
-          </div>
-          <div class="field">
             <label for="modelSelect">Model</label
             ><select id="modelSelect"></select>
           </div>
+          <p id="catalogStatus" role="status" class="connection-status"></p>
+          <div class="connection-actions">
+            <button class="text-button" id="connectAnotherBtn" type="button">Connect another provider</button
+            ><button class="text-button" id="manageConnectionBtn" type="button">Connection settings</button>
+          </div>
           <details class="advanced-model">
-            <summary>Advanced model override</summary>
+            <summary>Model not in the list?</summary>
             <div class="field">
               <label for="customModel"
-                >Use a different model <span>Optional</span></label
+                >Model ID</label
               ><input
                 id="customModel"
-                placeholder="Enter the exact model identifier"
+                placeholder="claude-sonnet-5-6"
                 autocomplete="off"
               />
               <p>
-                Uses an exact model ID without catalog verification.
-                Availability depends on your provider.
+                Written exactly as the provider names it. It replaces the choice above.
               </p>
             </div>
           </details>
-          <p id="catalogStatus" role="status" class="connection-status">
-            Connect a provider to discover models.
-          </p>
-          <div class="connection-actions">
-            <button
-              class="secondary-button"
-              id="refreshModelsBtn"
-              type="button"
-            >
-              Refresh models</button
-            ><button class="text-button" id="manageConnectionBtn" type="button">
-              Manage connection
-            </button>
-          </div>
         </section>
         <section class="settings-section">
           <h3>Sources and report</h3>
@@ -478,7 +459,7 @@
             Back to all connections
           </button>
           <h2 id="connectionTitle">Provider connection</h2>
-          <p>How Noevra reaches this provider.</p>
+          <p id="connectionAbout"></p>
         </div>
         <button
           class="icon-button"
@@ -513,74 +494,42 @@
             </ol>
             <a id="accountDocs" target="_blank" rel="noopener noreferrer"></a>
           </div>
-          <div id="keyConnection">
-          <div class="oauth-connection" id="oauthConnection" hidden>
-            <button
-              class="secondary-button"
-              id="connectProviderBtn"
-              type="button"
-            >
-              Continue with account<svg class="icon">
-                <use href="#i-external" />
-              </svg>
-            </button>
-            <button
-              class="text-button"
-              id="disconnectProviderBtn"
-              type="button"
-              hidden
-            >
-              Remove tab credentials
-            </button>
-            <p id="oauthStatus">
-              
-            </p>
-            <a id="providerAuthDocs" target="_blank" rel="noopener noreferrer"
-              >Provider authorization guide</a
-            >
-          </div>
-          <div class="field">
-            <label for="apiKeyInput"
-              >API key <span id="apiKeyRequirement">Required</span></label
-            >
-            <div class="password-field">
-              <input
-                id="apiKeyInput"
-                aria-describedby="connectionStatus"
-                type="password"
-                autocomplete="off"
-                placeholder="Paste your provider API key"
-              /><button
-                class="text-button"
-                id="revealKeyBtn"
-                aria-label="Show API key"
-                aria-pressed="false"
-              >
-                Show
-              </button>
+          <form id="keyConnection" novalidate>
+            <div class="field" id="keyField">
+              <label for="apiKeyInput">API key</label>
+              <div class="password-field">
+                <input
+                  id="apiKeyInput"
+                  aria-describedby="connectionStatus keyNote"
+                  type="password"
+                  autocomplete="off"
+                  placeholder="Paste your key"
+                /><button class="text-button" id="revealKeyBtn" type="button" aria-label="Show API key" aria-pressed="false">Show</button>
+              </div>
+              <p id="keyNote"></p>
             </div>
-            <p>
-              Kept only in this tab's memory. Sent to your research server to
-              discover models and run research.
-            </p>
+            <div class="field" id="endpointField" hidden>
+              <label for="baseUrlInput">Address</label>
+              <input id="baseUrlInput" type="url" aria-describedby="endpointNote" />
+              <p id="endpointNote"></p>
+            </div>
+            <div class="connection-actions">
+              <button class="solid-button" id="saveProviderBtn" type="submit">Connect</button>
+              <a id="getProviderLink" target="_blank" rel="noopener noreferrer"></a>
+              <button class="text-button" id="disconnectProviderBtn" type="button" hidden>Disconnect</button>
+            </div>
+            <div class="oauth-connection" id="oauthConnection" hidden>
+              <h3>Or without a key</h3>
+              <button class="secondary-button" id="connectProviderBtn" type="button">
+                <span id="connectProviderLabel">Sign in</span><svg class="icon" aria-hidden="true"><use href="#i-external" /></svg>
+              </button>
+              <p id="oauthStatus"></p>
+            </div>
+          </form>
+          <div class="connection-actions">
+            <button class="solid-button" id="checkAccountBtn" type="button" hidden>Check sign-in</button
+            ><button class="solid-button" id="useProviderBtn" type="button" hidden>Choose a model</button>
           </div>
-          <div class="field" id="endpointField" hidden>
-            <label for="baseUrlInput">API endpoint</label
-            ><input
-              id="baseUrlInput"
-              type="url"
-              placeholder="http://localhost:11434/v1"
-            />
-          </div>
-          <button class="solid-button" id="saveProviderBtn" type="button">
-            Save & discover models
-          </button>
-          </div>
-          <button class="solid-button" id="checkAccountBtn" type="button" hidden>
-            Check sign-in</button
-          ><button class="secondary-button" id="useProviderBtn" type="button">
-            Choose a model
-          </button>
         </section>
       </div>
       <div class="dialog-footer">
@@ -680,10 +629,6 @@
               Every new question starts with these. You can change them per investigation.
             </p>
             <div class="field">
-              <label for="defaultProvider">Default provider</label
-              ><select id="defaultProvider"></select>
-            </div>
-            <div class="field">
               <label for="defaultDepth">Research depth</label
               ><select id="defaultDepth" data-segments>
                 <option value="quick">Quick</option>
@@ -720,11 +665,11 @@
           <section data-settings-panel="connections" hidden>
             <h3>Connections</h3>
             <p class="settings-intro">
-              Noevra needs one language model. Use a plan you already pay for, a key, or your own model.
+              Noevra needs one AI model to work with. Connect any one of these.
             </p>
             <div id="providerConnections" class="provider-connections"></div>
             <p class="settings-explanation">
-              A plan is used through Claude Code or Codex on this computer. Keys stay in this tab's memory and are gone when you close it. To keep one, put it in the server's .env file.
+              Keys you paste stay in this tab until you reload it. To keep one, put it in the .env file.
             </p>
           </section>
         </div>

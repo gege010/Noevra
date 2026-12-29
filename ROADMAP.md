@@ -17,7 +17,7 @@ The version stays here until the owner approves a new one. Finished work is adde
 - **Your own documents.** PDF, text and Markdown files take part in an investigation beside what the search finds.
 - **Current events.** Web searches go to official sites as well as the open web, and pages carry their publication date. PDFs on the web are read, and named by the title they carry.
 - **Sources.** Search keeps to each index's pace. When one does not answer, others fill in and the report says which was missing.
-- **Models.** A Claude or ChatGPT plan through Claude Code or Codex on the same computer, API keys for six providers, or a local endpoint.
+- **Models.** A Claude or ChatGPT plan through Claude Code or Codex on the same computer, API keys for six providers, or a local server. What is ready connects by itself, and every model is named by its exact version.
 - **Reading and writing.** Each model chooses its papers, reads their methods and results, records how each study was done and revises its own draft. Small or metered models do this in short steps; capable ones read papers nearly whole and write longer, argued reviews.
 - **Interface.** One question field, an editable plan, the evidence map, passage previews, notes, quick search and a library, in light and dark.
 - **Output.** Reports in English and Indonesian; Markdown, PDF and BibTeX built from source records.
@@ -33,6 +33,7 @@ A side-by-side comparison with other research tools was considered and dropped b
 
 ## Later
 
+- Claude Code cannot list its models, so new Claude versions are added by hand in `subscription.py`.
 - Notes stored with the library, so they are not tied to one browser.
 - Follow-up questions that search for new sources when the report's own do not answer.
 - Scanned documents, which hold no text to read.
@@ -40,7 +41,7 @@ A side-by-side comparison with other research tools was considered and dropped b
 
 ## Never checked
 
-OAuth sign-in with real accounts, a full accessibility audit, a load test, a run on macOS, a local container build.
+OAuth sign-in with real accounts, research with a paid Claude, OpenAI, Gemini, DeepSeek or OpenRouter key, a local model, a full accessibility audit, a load test, a run on macOS, a local container build.
 
 ## Before any public, multi-user release
 

@@ -8,35 +8,43 @@
   // A plan reached through the vendor's own program on this computer.
   const account = (provider) => state.providers[provider]?.account;
   const local = (provider) => ["ollama", "custom"].includes(provider);
+  const connected = (provider) => Boolean(catalogs[provider]?.models?.length);
+  // Something to talk to exists already: a key, a sign-in or a program on this computer.
+  const reachable = (provider) =>
+    Boolean(connection(provider).key || state.providers[provider]?.configured_in_backend);
+  const onThisComputer = () => ["127.0.0.1", "localhost"].includes(location.hostname);
   function status(provider) {
-    const saved = connection(provider);
+    const saved = connection(provider),
+      catalog = catalogs[provider];
     if (saved.expires_at && saved.expires_at * 1000 <= Date.now())
-      return "Session expired. Reconnect.";
-    if (catalogs[provider]?.loading) return "Checking available models…";
-    if (catalogs[provider]?.error) return catalogs[provider].error;
-    if (catalogs[provider]?.models)
-      return account(provider)
-        ? `Connected with your ${catalogs[provider].plan}`
-        : `Connected, ${catalogs[provider].models.length} models available`;
+      return "Session expired. Sign in again.";
+    if (catalog?.loading) return "Checking…";
+    if (catalog?.error)
+      return local(provider) && !saved.endpoint ? "Not running on this computer" : catalog.error;
+    if (catalog?.models && !catalog.models.length) return "Connected, but it offers no models";
+    if (catalog?.models)
+      return catalog.plan
+        ? `Connected with your ${catalog.plan}`
+        : `Connected, ${catalog.models.length} ${catalog.models.length === 1 ? "model" : "models"}`;
     if (account(provider))
       return !account(provider).allowed
         ? "Only when Noevra runs on your own computer"
         : state.providers[provider].configured_in_backend
           ? "Found on this computer"
           : "Not installed on this computer";
-    return saved.key
-      ? "Connected, models not checked yet"
-      : state.providers[provider]?.configured_in_backend
-        ? "Key found on the server"
-        : "Not connected";
+    return saved.key ? "Key added" : state.providers[provider]?.configured_in_backend ? "Key found in .env" : "Not connected";
   }
   function renderConnections() {
-    const row = ([id, info]) =>
-          `<button class="provider-row${/^Connected/.test(status(id)) ? " ready" : /^Key/.test(status(id)) ? " keyed" : ""}" data-connect-provider="${esc(id)}"><svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><circle cx="11" cy="10" r="6"/></svg><span><strong>${esc(info.name)}</strong><small>${esc(status(id))}</small><small class="auth-method">${info.account ? "Your plan" : info.oauth?.supported ? "Sign in or API key" : local(id) ? "Your endpoint" : "API key"}</small></span><span class="row-action">${/^Connected/.test(status(id)) ? "Manage" : "Set up"}</span></button>`;
+    const row = ([id, info]) => {
+      const ready = connected(id);
+      // What the provider is comes first; its state is said only when there is one.
+      const said = status(id) === "Not connected" ? "" : `<small class="provider-state">${esc(status(id))}</small>`;
+      return `<button class="provider-row${ready ? " ready" : ""}" data-connect-provider="${esc(id)}"><svg class="station-mark" viewBox="0 0 22 20" aria-hidden="true"><circle cx="11" cy="10" r="6"/></svg><span><strong>${esc(info.name)}</strong><small>${esc(info.about || "")}</small>${said}</span><span class="row-action">${ready ? "Choose model" : "Connect"}</span></button>`;
+    };
     const groups = [
-      ["A plan you already have", ([id]) => account(id)],
-      ["Pay per use with a key", ([id]) => !account(id) && !local(id)],
-      ["A model you run yourself", ([id]) => local(id)],
+      ["Use your subscription", ([id]) => account(id)],
+      ["Use an API key, billed per use", ([id]) => !account(id) && !local(id)],
+      ["Use a model on your own computer", ([id]) => local(id)],
     ];
     $("providerConnections").innerHTML = groups
       .map(([title, belongs]) => [title, Object.entries(state.providers).filter(belongs)])
@@ -47,10 +55,32 @@
       )
       .join("");
   }
-  // Asking the program who is signed in uses nothing from the plan.
+  // Listing models costs nothing, so whatever can already answer connects by itself.
   function checkAccounts() {
-    for (const id of Object.keys(state.providers))
-      if (account(id) && state.providers[id].configured_in_backend && !catalogs[id]) discover(id);
+    for (const id of Object.keys(state.providers)) {
+      const missed = local(id) && catalogs[id]?.error;
+      if ((!catalogs[id] || missed) && (reachable(id) || (local(id) && onThisComputer()))) discover(id);
+    }
+  }
+  /* The investigation offers only what can answer now; the rest is one button away. */
+  function renderProviders() {
+    const ids = Object.keys(state.providers).filter(
+      (id) => id === state.provider || connected(id) || (reachable(id) && !catalogs[id]?.error),
+    );
+    $("providerSelect").innerHTML = ids
+      .map((id) => `<option value="${esc(id)}">${esc(state.providers[id].name)}</option>`)
+      .join("");
+    $("providerSelect").value = state.provider;
+  }
+  // "Qwen/Qwen3.8-27B" is a model with its publisher in front; the model is what people choose.
+  function modelLabel(model, all = []) {
+    const plain = (m) => String(m.name || m.id).split("/").pop();
+    const name = plain(model) === model.id ? shortModel(model.id) : plain(model);
+    return all.filter((m) => plain(m) === plain(model)).length > 1 ? `${name} (${model.id})` : name;
+  }
+  function chosenName() {
+    const found = catalogs[state.provider]?.models?.find((m) => m.id === state.model);
+    return found ? modelLabel(found) : shortModel(state.model);
   }
   function renderReadiness() {
     const loading = Boolean(catalogs[state.provider]?.loading);
@@ -62,29 +92,25 @@
   }
   function renderModels() {
     const catalog = catalogs[state.provider],
-      query = $("modelSearch").value.trim().toLowerCase();
+      rows = catalog?.models || [];
     const selected = connection(state.provider).model || state.model;
-    const all = catalog?.models || [];
-    const rows = all.filter((m) =>
-      `${m.id} ${m.name}`.toLowerCase().includes(query),
-    );
+    renderProviders();
     $("modelSelect").innerHTML = rows.length
       ? rows
-          .map(
-            (m) =>
-              `<option value="${esc(m.id)}">${esc(m.name)}${m.name !== m.id ? ` (${esc(m.id)})` : ""}</option>`,
-          )
+          .map((m) => `<option value="${esc(m.id)}">${esc(modelLabel(m, rows))}</option>`)
           .join("")
-      : `<option value="">${catalog?.loading ? "Loading models…" : query ? "No matching models" : "No models available"}</option>`;
+      : `<option value="">${catalog?.loading ? "Loading models…" : "Not connected yet"}</option>`;
     $("modelSelect").disabled = !rows.length;
-    $("modelSearch").disabled = !all.length;
     $("modelSelect").value = rows.some((m) => m.id === selected)
       ? selected
       : rows[0]?.id || "";
+    // A list of models already says the connection works.
     $("catalogStatus").textContent = status(state.provider);
-    $("refreshModelsBtn").disabled = Boolean(catalog?.loading);
-    // Filtering is a view operation; it must not silently change the chosen model.
-    if (!query && !catalog?.loading) selectModel();
+    $("catalogStatus").hidden = connected(state.provider) && !catalog.plan;
+    $("manageConnectionBtn").textContent = connected(state.provider)
+      ? "Connection settings"
+      : `Connect ${state.providers[state.provider]?.name || "a provider"}`;
+    if (!catalog?.loading) selectModel();
     renderReadiness();
     root.NoevraControls?.sync();
   }
@@ -101,17 +127,13 @@
       (catalogs[state.provider]?.loading ? "" : saved.model) ||
       "";
     renderReadiness();
-    $("composerModel").textContent = state.model
-      ? shortModel(state.model)
-      : "Choose model";
+    $("composerModel").textContent = state.model ? chosenName() : "Choose model";
     // A stopped investigation says who would go on with it.
-    $("resumeModel").textContent = state.model ? shortModel(state.model) : "the model you choose";
+    $("resumeModel").textContent = state.model ? chosenName() : "the model you choose";
   }
   function selectProvider(provider) {
     if (!state.providers[provider]) return;
     state.provider = provider;
-    $("providerSelect").value = provider;
-    $("modelSearch").value = "";
     $("customModel").value = connection(provider).custom || "";
     state.model = connection(provider).model || "";
     renderModels();
@@ -152,6 +174,8 @@
         const chosen = read("models")[provider];
         (state.connections[provider] ||= {}).model =
           data.models.find((m) => m.id === chosen)?.id ||
+          // Earlier versions kept "sonnet"; it now has its full name.
+          (chosen && data.models.find((m) => m.id.startsWith(`claude-${chosen}-`))?.id) ||
           data.models.find(
             (m) => m.id === state.providers[provider].default_model,
           )?.id ||
@@ -168,23 +192,22 @@
       (state.connections[provider] ||= {}).model = "";
     }
     if (provider === state.provider) renderModels();
+    else renderProviders();
     renderConnections();
-    if (editing === provider) {
-      $("connectionStatus").textContent = status(provider);
-      renderAccount(provider);
-      $("useProviderBtn").disabled = !catalogs[provider]?.models?.length;
-    }
+    root.NoevraControls?.sync();
+    if (editing === provider) renderDialogState(provider);
   }
   function renderAccount(provider) {
     const plan = account(provider);
     $("accountConnection").hidden = !plan;
     $("keyConnection").hidden = Boolean(plan);
+    $("checkAccountBtn").hidden = !plan?.allowed || connected(provider);
     if (!plan) return;
     const { name, configured_in_backend: installed } = state.providers[provider];
-    const ready = Boolean(catalogs[provider]?.models);
+    const ready = connected(provider);
     $("accountIntro").textContent = ready
       ? `Noevra asks ${name} on this computer to do the thinking. It counts toward your ${plan.plan}, like any other use of ${name}.`
-      : `Use your ${plan.plan} instead of an API key. You sign in once in ${name} itself. Noevra never sees your password or sign-in token.`;
+      : `You sign in once in ${name} itself. Noevra never sees your password or sign-in token.`;
     $("accountSteps").hidden = ready || !plan.allowed;
     $("accountInstall").hidden = installed;
     $("accountInstallLink").textContent = `Install ${name}`;
@@ -192,11 +215,20 @@
     $("accountCommand").textContent = plan.sign_in;
     $("accountDocs").href = plan.docs;
     $("accountDocs").textContent = `How ${name} handles sign-in`;
-    $("checkAccountBtn").hidden = !plan.allowed;
     $("checkAccountBtn").disabled = Boolean(catalogs[provider]?.loading);
-    $("checkAccountBtn").className = ready ? "secondary-button" : "solid-button";
-    $("useProviderBtn").className = ready ? "solid-button" : "secondary-button";
-    $("useProviderBtn").hidden = !ready;
+  }
+  function renderDialogState(provider) {
+    const ready = connected(provider),
+      busy = Boolean(catalogs[provider]?.loading);
+    $("connectionStatus").textContent = status(provider);
+    $("connectionStatus").hidden = status(provider) === "Not connected";
+    renderAccount(provider);
+    $("useProviderBtn").hidden = !ready || !account(provider);
+    $("saveProviderBtn").disabled = busy;
+    $("saveProviderBtn").textContent = busy ? "Connecting…" : ready ? "Reconnect" : "Connect";
+    $("saveProviderBtn").className = ready ? "secondary-button" : "solid-button";
+    $("disconnectProviderBtn").hidden = !ready || !connection(provider).key;
+    $("connectionStatus").dataset.failed = String(Boolean(catalogs[provider]?.error));
   }
   function openConnection(provider) {
     if (!state.providers[provider]) {
@@ -211,53 +243,50 @@
     const info = state.providers[provider],
       saved = connection(provider);
     $("connectionTitle").textContent = info.name;
-    $("apiKeyRequirement").textContent = ["ollama", "custom"].includes(provider)
-      ? "Optional"
-      : info.configured_in_backend
-        ? "Optional override"
-        : info.oauth?.supported && (provider !== "gemini" || capabilities.gemini?.configured)
-          ? "Instead of signing in"
-          : "Required";
-    $("useProviderBtn").disabled = !catalogs[provider]?.models?.length;
-    $("useProviderBtn").hidden = false;
-    $("useProviderBtn").className = "secondary-button";
-    renderAccount(provider);
-    if (account(provider) && info.configured_in_backend && !catalogs[provider]) discover(provider);
+    $("connectionAbout").textContent = info.about || "";
+    $("keyField").hidden = local(provider);
     $("apiKeyInput").value = saved.auth === "oauth" ? "" : saved.key || "";
     $("apiKeyInput").type = "password";
     $("revealKeyBtn").textContent = "Show";
     $("revealKeyBtn").setAttribute("aria-pressed", "false");
     $("revealKeyBtn").setAttribute("aria-label", "Show API key");
+    $("keyNote").textContent = info.configured_in_backend
+      ? "Noevra already has a key in its .env file. Paste another one to use it in this tab instead."
+      : `Kept in this tab until you reload. To stay connected, add it to the .env file as ${info.env}.`;
+    $("getProviderLink").href = info.get || "#";
+    $("getProviderLink").textContent = local(provider)
+      ? `Get ${provider === "ollama" ? "Ollama" : "LM Studio"}`
+      : "Get a key";
     $("baseUrlInput").value =
       saved.endpoint ||
       (provider === "ollama"
         ? "http://localhost:11434/v1"
         : "http://localhost:1234/v1");
-    $("endpointField").hidden = !["ollama", "custom"].includes(provider);
-    $("connectionStatus").textContent = status(provider);
-    // Sign-in that this server cannot offer would only be a dead button.
-    const signIn = info.oauth?.supported && (provider !== "gemini" || capabilities.gemini?.configured);
+    $("endpointField").hidden = !local(provider);
+    $("endpointNote").textContent = `Start ${provider === "ollama" ? "Ollama" : "the server"}, then connect. Change the address only if you changed it there.`;
+    // Sign-in that cannot work here would only be a dead button.
+    const signIn =
+      info.oauth?.supported &&
+      (provider !== "gemini" || capabilities.gemini?.configured) &&
+      (provider !== "openai" ||
+        (location.protocol === "http:" && location.hostname === "127.0.0.1"));
     $("oauthConnection").hidden = !signIn;
     $("oauthStatus").textContent = info.oauth?.note || "";
-    if (provider === "anthropic")
-      $("connectionStatus").textContent += ". " + info.oauth.note;
-    $("providerAuthDocs").href = info.oauth?.docs || "#";
-    const local =
-      location.protocol === "http:" && location.hostname === "127.0.0.1";
-    $("connectProviderBtn").disabled =
-      provider === "openai"
-        ? !local
-        : provider === "gemini"
-          ? !capabilities.gemini?.configured
-          : false;
-    $("connectProviderBtn").textContent =
-      provider === "openai" && !local
-        ? "ChatGPT sign-in needs local 127.0.0.1"
-        : provider === "gemini" && !capabilities.gemini?.configured
-          ? "Google OAuth requires server setup"
-          : `Continue with ${provider === "openai" ? "ChatGPT" : info.name}`;
-    $("disconnectProviderBtn").hidden = !saved.key;
+    $("connectProviderLabel").textContent = `Sign in with ${{ openai: "ChatGPT", gemini: "Google" }[provider] || info.name}`;
+    renderDialogState(provider);
+    if (!catalogs[provider] && reachable(provider)) discover(provider);
     openDialog("connectionDialog");
+  }
+  function useProvider(provider) {
+    $("connectionDialog").close();
+    $("settingsDialog").close();
+    chooseProvider(provider);
+    openModelSettings();
+  }
+  // The provider a person picks is the one the next visit starts with.
+  function chooseProvider(provider) {
+    selectProvider(provider);
+    root.NoevraWorkspace.keepProvider(provider);
   }
   async function connectOAuth() {
     const provider = editing;
@@ -391,10 +420,9 @@
         expires_at: result.expires_at,
       };
       delete catalogs[provider];
-      selectProvider(provider);
-      openModelSettings();
+      useProvider(provider);
       notify(
-        `${displayProvider(provider)} connected. Loading available models.`,
+        `${displayProvider(provider)} connected. Choose a model.`,
       );
     } catch (error) {
       notify(error.message, true);
@@ -438,57 +466,52 @@
         );
       }
     });
-    $("useProviderBtn").addEventListener("click", () => {
-      $("connectionDialog").close();
-      selectProvider(editing);
-      openModelSettings();
+    $("useProviderBtn").addEventListener("click", () => useProvider(editing));
+    $("connectAnotherBtn").addEventListener("click", () => {
+      $("modelDialog").close();
+      root.NoevraWorkspace.openSettings("connections");
     });
-    $("modelSearch").addEventListener("input", renderModels);
-    $("refreshModelsBtn").addEventListener("click", () =>
-      discover(state.provider),
-    );
     $("manageConnectionBtn").addEventListener("click", () =>
       openConnection(state.provider),
     );
     $("providerConnections").addEventListener("click", (event) => {
       const id = event.target.closest("[data-connect-provider]")?.dataset
         .connectProvider;
-      if (id) openConnection(id);
+      if (id) connected(id) ? useProvider(id) : openConnection(id);
     });
     $("backToConnections").addEventListener("click", () => {
       $("connectionDialog").close();
       root.NoevraWorkspace.openSettings("connections");
     });
-    $("saveProviderBtn").addEventListener("click", async () => {
-      const previous = connection(editing),
+    $("keyConnection").addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const provider = editing,
+        previous = connection(provider),
         key = $("apiKeyInput").value.trim();
-      if (
-        !key &&
-        !previous.key &&
-        !state.providers[editing]?.configured_in_backend &&
-        !["ollama", "custom"].includes(editing)
-      ) {
-        $("connectionStatus").textContent = state.providers[editing]?.oauth
-          ?.supported
-          ? "Connect your account above or enter an API key, then try again."
-          : "Enter this provider's API key, then save to discover available models.";
+      if (!key && !local(provider) && !reachable(provider)) {
+        $("connectionStatus").hidden = false;
+        $("connectionStatus").textContent = "Paste a key first.";
         $("apiKeyInput").focus();
         return;
       }
-      state.connections[editing] = {
+      state.connections[provider] = {
         ...previous,
         ...(key
           ? { key, auth: "key", expires_at: null }
           : previous.auth !== "oauth"
             ? { key: "", auth: "key" }
             : {}),
-        endpoint: $("baseUrlInput").value.trim(),
+        endpoint: local(provider) ? $("baseUrlInput").value.trim() : "",
       };
-      await discover(editing);
-      $("disconnectProviderBtn").hidden = !connection(editing).key;
+      await discover(provider);
+      if (connected(provider) && editing === provider && $("connectionDialog").open) useProvider(provider);
     });
     $("connectProviderBtn").addEventListener("click", connectOAuth);
-    $("checkAccountBtn").addEventListener("click", () => discover(editing));
+    $("checkAccountBtn").addEventListener("click", async () => {
+      const provider = editing;
+      await discover(provider);
+      if (connected(provider) && editing === provider && $("connectionDialog").open) useProvider(provider);
+    });
     $("copyCommandBtn").addEventListener("click", async () => {
       try {
         await navigator.clipboard.writeText($("accountCommand").textContent);
@@ -505,7 +528,7 @@
       openConnection(editing);
       renderConnections();
       notify(
-        "Tab credentials removed. Revoke access at the provider to invalidate issued credentials.",
+        "Disconnected. The key itself still works until you delete it at the provider.",
       );
     });
     $("unlockDialog").addEventListener("cancel", (event) =>
@@ -535,6 +558,7 @@
     init,
     unlock,
     selectProvider,
+    chooseProvider,
     selectModel,
     renderConnections,
     checkAccounts,

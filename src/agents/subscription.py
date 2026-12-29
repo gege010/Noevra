@@ -80,13 +80,13 @@ ACCOUNTS = {
         docs="https://developers.openai.com/codex/auth",
     ),
 }
-# Claude Code has no command that lists models. These names always mean the latest of
-# each family; the plan decides which of them answer.
+# Claude Code has no command that lists models. Each is named by its exact version, so a
+# report always says which model wrote it; add new versions here as they come out.
 CLAUDE_MODELS = (
-    ("sonnet", "Sonnet, latest"),
-    ("opus", "Opus, latest"),
-    ("haiku", "Haiku, latest"),
-    ("fable", "Fable, latest (some plans need usage credits)"),
+    ("claude-sonnet-5-6", "Claude Sonnet 5.6"),
+    ("claude-opus-5-6", "Claude Opus 5.6"),
+    ("claude-haiku-5-5", "Claude Haiku 5.5"),
+    ("claude-fable-5-2", "Claude Fable 5.2 (may need usage credits)"),
 )
 
 

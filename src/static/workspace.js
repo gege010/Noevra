@@ -21,7 +21,6 @@
   const fields = {
     appearanceTheme: "theme",
     readingSize: "reading",
-    defaultProvider: "provider",
     defaultDepth: "depth",
     defaultLanguage: "language",
     defaultCitation: "citation",
@@ -95,6 +94,9 @@
     updateOAuthStatus();
     root.NoevraProviders?.checkAccounts();
     openDialog("settingsDialog");
+    document
+      .querySelector('[data-settings-tab][aria-pressed="true"]')
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
   function markSection() {
     frame = 0;
@@ -160,6 +162,10 @@
   root.NoevraWorkspace = {
     init,
     openSettings,
+    keepProvider(provider) {
+      preferences.provider = provider;
+      save();
+    },
     setTheme,
     applyDefaults,
     updateOAuthStatus,

@@ -36,3 +36,10 @@ def test_unknown_provider_and_missing_key_do_not_fall_back():
         create_llm(provider="unknown", model="test-model", api_key="test-only-token")
     with pytest.raises(ValueError, match="key"):
         create_llm(provider="groq", model="test-model")
+
+
+def test_the_claude_api_is_asked_without_a_temperature_and_with_room_to_think():
+    """Current Claude models answer 400 to any temperature."""
+    model = create_llm(provider="anthropic", model="claude-sonnet-5-6", api_key="test-only-token")
+    payload = model._get_request_payload([("human", "hi")])
+    assert "temperature" not in str(payload) and payload["max_tokens"] >= 16000

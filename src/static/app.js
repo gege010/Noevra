@@ -59,12 +59,13 @@ function formatDate(value) {
 function displayProvider(key) {
   return state.providers[key]?.name || key || "";
 }
+/* A model's exact version in the words its maker uses: claude-sonnet-5-6 is Claude Sonnet 5.6. */
 function shortModel(value) {
-  return (
-    String(value || "Choose model")
-      .split("/")
-      .pop() || "Choose model"
-  );
+  const id = String(value || "").split("/").pop();
+  const claude = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?$/.exec(id);
+  if (claude)
+    return `Claude ${claude[1][0].toUpperCase()}${claude[1].slice(1)} ${claude[2]}${claude[3] ? `.${claude[3]}` : ""}`;
+  return id.replace(/^gpt-/, "GPT-") || "Choose model";
 }
 function questionOf(job) {
   // Older investigations stored the plan inside the question.
@@ -361,7 +362,6 @@ function openModelSettings() {
     notify("Model providers did not load. Refresh the page.", true);
     return;
   }
-  $("providerSelect").value = state.provider;
   window.NoevraProviders?.selectProvider(state.provider);
   openDialog("modelDialog");
 }
@@ -369,13 +369,11 @@ async function loadProviders() {
   try {
     state.providers = await request("/api/v1/research/providers");
     const entries = Object.keys(state.providers);
-    const options = entries
-      .map((key) => `<option value="${esc(key)}">${esc(displayProvider(key))}</option>`)
-      .join("");
-    $("defaultProvider").innerHTML = $("providerSelect").innerHTML = options;
     const preferred = window.NoevraWorkspace.preferences.provider;
     const ready = entries.find((key) => state.providers[key].configured_in_backend);
-    const usable = state.providers[preferred]?.configured_in_backend;
+    // A server on this computer is known only once it is asked, so a chosen one is tried again.
+    const usable =
+      state.providers[preferred]?.configured_in_backend || ["ollama", "custom"].includes(preferred);
     state.provider = usable || !ready ? preferred : ready;
     if (!entries.includes(state.provider)) state.provider = entries[0];
     window.NoevraProviders?.selectProvider(state.provider);
@@ -930,7 +928,7 @@ function bindEvents() {
     ),
   );
   $("providerSelect").addEventListener("change", () =>
-    window.NoevraProviders.selectProvider($("providerSelect").value),
+    window.NoevraProviders.chooseProvider($("providerSelect").value),
   );
   $("modelSelect").addEventListener("change", () => window.NoevraProviders.selectModel(true));
   $("customModel").addEventListener("input", () => window.NoevraProviders.selectModel());

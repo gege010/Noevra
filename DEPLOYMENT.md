@@ -20,12 +20,12 @@ One Uvicorn worker is required: admission, cancellation, and SSE live queues are
 
 | Provider | Connection | Requirements |
 | --- | --- | --- |
-| OpenAI | API key; official ChatGPT plan OAuth for local use | OAuth callback must use HTTP `127.0.0.1`, not `localhost` or a public host. Dynamic client registration, S256 PKCE, state, nonce, signed ID token and granted model scope are validated. Inference uses streamed public Responses with `store:false` and requires `response.completed`. |
-| Google Gemini | API key; Google OAuth | Set `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_CLOUD_PROJECT`; enable Generative Language API and register the exact callback URL shown in the browser (origin + pathname, usually `/`). Grant Cloud API scope and project/billing permissions. Never expose the client secret in browser code. |
+| OpenAI API | API key; official ChatGPT plan OAuth for local use | OAuth callback must use HTTP `127.0.0.1`, not `localhost` or a public host. Dynamic client registration, S256 PKCE, state, nonce, signed ID token and granted model scope are validated. Inference uses streamed public Responses with `store:false` and requires `response.completed`. |
+| Gemini API | API key; Google OAuth | Set `GOOGLE_OAUTH_CLIENT_ID`, `GOOGLE_OAUTH_CLIENT_SECRET`, `GOOGLE_CLOUD_PROJECT`; enable Generative Language API and register the exact callback URL shown in the browser (origin + pathname, usually `/`). Grant Cloud API scope and project/billing permissions. Never expose the client secret in browser code. |
 | OpenRouter | API key; public PKCE OAuth | Provider credits and account model permissions apply. OAuth keys stay in tab memory. |
-| Anthropic | Claude API key | Claude.ai subscription OAuth is prohibited for this third-party application; no borrowed Claude Code client credentials are used. |
-| Groq / DeepSeek | API key | Account-specific live catalog; inference quotas still apply. |
-| Ollama / custom | Your OpenAI-compatible endpoint | Models endpoint and chat completions support; endpoint allowlist on hosted production. |
+| Claude API | API key | Claude.ai subscription OAuth is prohibited for this third-party application; no borrowed Claude Code client credentials are used. |
+| Groq API / DeepSeek API | API key | Account-specific live catalog; inference quotas still apply. |
+| Ollama / LM Studio or another server | Your OpenAI-compatible endpoint | Models endpoint and chat completions support; endpoint allowlist on hosted production. |
 
 OpenAI and Google OAuth access tokens expire. The UI asks users to reconnect; refresh tokens are not persisted or returned to the browser. Reloading clears tab credentials, including OpenRouter keys. Removing credentials from a tab does not revoke the credential at the provider. Host/client identifiers and visual preferences are non-secret and may persist locally. OAuth consent, real accounts and project permissions require verification by the account owner; automated tests mock exchanges and cryptographically test identity validation without granting account access.
 

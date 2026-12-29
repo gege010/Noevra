@@ -546,7 +546,9 @@ dialog[open], dialog[open]::backdrop { opacity: 1; scale: 1; }
 @starting-style { dialog[open], dialog[open]::backdrop { opacity: 0; } dialog[open] { scale: 0.975; } }
 dialog::backdrop { background: rgb(0 0 0 / 0.42); }
 /* The header and footer stay put and only the middle scrolls, clear of the round corners */
-.settings-dialog[open], .workspace-settings-dialog[open] { display: flex; flex-direction: column; overflow: hidden; }
+/* The direction stays while the dialog fades out, or its parts fall side by side for a moment. */
+.settings-dialog, .workspace-settings-dialog { flex-direction: column; overflow: hidden; }
+.settings-dialog[open], .workspace-settings-dialog[open] { display: flex; }
 :is(.settings-dialog, .workspace-settings-dialog) > :is(.settings-body, .workspace-settings-layout) { flex: 1 1 auto; min-height: 0; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; scrollbar-color: var(--edge) transparent; }
 .settings-navigation { position: sticky; top: 0; align-self: start; }
 /* Quick search */
@@ -591,12 +593,12 @@ dialog::backdrop { background: rgb(0 0 0 / 0.42); }
 .advanced-model { margin-bottom: 1rem; }
 .advanced-model summary { display: inline-flex; align-items: center; font-weight: 600; min-height: 2.75rem; color: var(--accent); }
 .connection-status { margin-bottom: 0.85rem; color: var(--muted); }
-.connection-actions { display: flex; align-items: center; gap: 1.25rem; }
+.connection-status[data-failed="true"] { color: var(--contested); }
+.connection-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1.25rem; }
 .dialog-footer { flex: none; display: flex; align-items: center; justify-content: flex-end; gap: 1rem; padding: 1rem 1.5rem; background: var(--raised); border-top: 1px solid var(--line); }
 .dialog-footer span { margin-right: auto; color: var(--muted); }
 .password-field { display: flex; gap: 0.75rem; }
-.oauth-connection { margin-bottom: 1.5rem; }
-#saveProviderBtn { margin-right: 0.6rem; }
+.oauth-connection { margin-top: 1.75rem; padding-top: 1.5rem; border-top: 1px solid var(--line); }
 #unlockError { color: var(--contested); }
 #unlockError:not(:empty) { margin-bottom: 1rem; }
 .workspace-settings-dialog { width: min(54rem, calc(100vw - 2rem)); }
@@ -618,11 +620,9 @@ dialog::backdrop { background: rgb(0 0 0 / 0.42); }
 .account-connection > a { display: inline-block; margin-top: 0.85rem; }
 .command { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-top: 0.5rem; padding: 0.15rem 1rem; border-radius: 12px; background: var(--tint); }
 .command code { overflow-x: auto; white-space: nowrap; }
-#checkAccountBtn { margin-right: 0.6rem; }
 .provider-row:hover .row-action { text-decoration: underline; text-underline-offset: 0.25em; }
-.provider-row.keyed { --station: var(--ink); }
 .provider-row.ready { --station: var(--supported); --station-fill: var(--supported); }
-.provider-row .auth-method { display: none; }
+.provider-row.ready .provider-state { color: var(--supported); }
 .provider-row .row-action { color: var(--accent); font-weight: 600; white-space: nowrap; }
 .settings-explanation { margin-top: 1.1rem; }
 .confirm { overflow: hidden; width: min(29rem, calc(100vw - 2rem)); padding: 2rem; }
@@ -693,8 +693,10 @@ dialog::backdrop { background: rgb(0 0 0 / 0.42); }
   .report-tabs span { display: none; }
   .report-exports { margin-inline: -0.85rem; }
   .export-options { left: 0; right: auto; }
-  .workspace-settings-layout { grid-template-columns: minmax(0, 1fr); align-content: start; }
-  .settings-navigation { display: flex; overflow-x: auto; padding: 0 1.1rem 0.5rem; scrollbar-width: none; }
+  .workspace-settings-layout { grid-template-columns: minmax(0, 1fr); grid-template-rows: max-content max-content; }
+  .settings-navigation { z-index: 1; display: flex; justify-self: stretch; overflow-x: auto; padding: 0 1.1rem 0.5rem; background: var(--raised); scrollbar-width: none; }
+  .provider-row { grid-template-columns: auto 1fr; }
+  .provider-row .row-action { grid-column: 2; }
   .settings-navigation button { width: auto; white-space: nowrap; }
   .workspace-settings-content, .settings-body { padding-inline: 1.35rem; }
   .dialog-header { padding-left: 1.35rem; }

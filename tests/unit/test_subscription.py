@@ -159,7 +159,7 @@ def test_connection_endpoint_reports_plan_and_missing_program():
         ),
     ):
         body = client.post("/api/v1/providers/claude_code/models", json={}).json()
-    assert body["plan"] == "P" and body["models"][0]["id"] == "sonnet"
+    assert body["plan"] == "P" and body["models"][0]["id"] == "claude-sonnet-5-6"
     with patch.object(subscription, "find_program", return_value=None):
         assert client.post("/api/v1/providers/codex/models", json={}).status_code == 409
         started = client.post(
@@ -190,3 +190,9 @@ async def test_a_brief_interruption_is_tried_again(monkeypatch):
     monkeypatch.setattr(subscription, "run", program)
     answer = await subscription.create("claude_code", "sonnet").ainvoke("hello")
     assert answer.content == "fine" and program.await_count == 2
+
+
+def test_every_claude_model_is_named_by_its_exact_version():
+    for model, name in subscription.CLAUDE_MODELS:
+        family, major, minor = model.removeprefix("claude-").split("-")
+        assert name.startswith(f"Claude {family.title()} {major}.{minor}")

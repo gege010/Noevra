@@ -36,14 +36,38 @@ class ProviderConnection(BaseModel):
 
 NAMES = {
     **{key: account.name for key, account in subscription.ACCOUNTS.items()},
-    "groq": "Groq",
-    "openai": "OpenAI",
-    "anthropic": "Anthropic",
-    "gemini": "Google Gemini",
-    "deepseek": "DeepSeek",
+    "anthropic": "Claude API",
+    "openai": "OpenAI API",
+    "gemini": "Gemini API",
+    "deepseek": "DeepSeek API",
+    "groq": "Groq API",
     "openrouter": "OpenRouter",
     "ollama": "Ollama",
-    "custom": "Custom endpoint",
+    "custom": "LM Studio or another server",
+}
+# What each one is, for someone who does not know the company behind it.
+ABOUT = {
+    "claude_code": "Uses your Claude subscription",
+    "codex": "Uses your ChatGPT subscription",
+    "anthropic": "Claude models with a key from Anthropic",
+    "openai": "GPT models with a key from OpenAI",
+    "gemini": "Gemini models with a key from Google",
+    "deepseek": "DeepSeek models with a key from DeepSeek",
+    "groq": "Open models such as GPT OSS and Qwen, answered fast",
+    "openrouter": "Models from many companies with one account",
+    "ollama": "Models you downloaded with Ollama",
+    "custom": "Any server that speaks the OpenAI format",
+}
+# Where a person creates a key, or gets the program that runs the models.
+GET = {
+    "anthropic": "https://platform.claude.com/settings/keys",
+    "openai": "https://platform.openai.com/api-keys",
+    "gemini": "https://aistudio.google.com/apikey",
+    "deepseek": "https://platform.deepseek.com/api_keys",
+    "groq": "https://console.groq.com/keys",
+    "openrouter": "https://openrouter.ai/settings/keys",
+    "ollama": "https://ollama.com/download",
+    "custom": "https://lmstudio.ai/download",
 }
 URLS = {
     "groq": "https://api.groq.com/openai/v1/models",
@@ -105,6 +129,7 @@ def account_metadata(key: str) -> dict:
     account = subscription.ACCOUNTS[key]
     return {
         "name": account.name,
+        "about": ABOUT[key],
         "models": [],
         "default_model": "",
         "requires_key": False,
@@ -156,13 +181,15 @@ def provider_metadata() -> dict:
             and settings.google_project_id
         )
         note = {
-            "openai": "ChatGPT plan access via official dynamic registration on a local 127.0.0.1 callback.",
-            "gemini": "Google OAuth requires a registered web client and a billing/quota project on this server.",
-            "anthropic": "This connection uses a Claude API key. To use a Claude plan instead, choose Claude Code.",
-            "openrouter": "Connect your OpenRouter account with PKCE; usage is billed to your credits.",
-        }.get(key, "Use an API key or a local endpoint.")
+            "openai": "Uses your ChatGPT subscription instead of a key. You sign in again whenever this page reloads; Codex stays signed in.",
+            "gemini": "Uses your Google account. You sign in again whenever this page reloads.",
+            "openrouter": "Approve Noevra in your OpenRouter account. Usage is billed to your credits there.",
+        }.get(key, "")
         result[key] = {
             "name": name,
+            "about": ABOUT[key],
+            "get": GET[key],
+            "env": f"{key.upper()}_API_KEY",
             "models": [],
             "default_model": settings.llm_model if key == settings.default_provider else "",
             "requires_key": key not in ("ollama", "custom"),
@@ -238,7 +265,7 @@ async def discover_models(provider: str, connection: ProviderConnection) -> dict
     if connection.auth_type == "oauth" and provider not in ("openai", "gemini", "openrouter"):
         raise HTTPException(422, "OAuth model access is not supported for this provider.")
     if not key and provider not in ("ollama", "custom"):
-        raise HTTPException(401, "Connect this provider with OAuth or an API key first.")
+        raise HTTPException(401, "Add an API key first.")
     headers, params = {}, {}
     if provider in ("ollama", "custom"):
         url = (
@@ -273,7 +300,7 @@ async def discover_models(provider: str, connection: ProviderConnection) -> dict
                 if response.status_code in (401, 403):
                     raise HTTPException(
                         401,
-                        "The provider rejected this connection. Reconnect or check the key and permissions.",
+                        "The provider did not accept this. Check that the whole key was copied, or sign in again.",
                     )
                 if response.status_code == 429:
                     raise HTTPException(

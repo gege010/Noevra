@@ -92,12 +92,14 @@ def create_llm(
         key = api_key or configured_key(provider)
         if not key:
             raise ValueError("Anthropic API key not provided and not found in environment.")
-        model_name = model or "claude-3-7-sonnet-latest"
         return ChatAnthropic(
             api_key=key,
-            model=model_name,
-            temperature=temperature,
-            streaming=streaming,
+            model=model or "claude-sonnet-5-6",
+            # Current Claude models refuse any temperature, and their thinking counts as
+            # output: the library's own cap of 4,096 would cut answers short. A cap this
+            # high has to be streamed.
+            max_tokens=max_tokens or 32000,
+            streaming=True,
         )
 
     elif provider == "gemini":
