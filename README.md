@@ -76,18 +76,10 @@ Stronger models read more and take longer.
 
 ## How it works
 
-```mermaid
-flowchart LR
-    Q([Your question]) --> P[Plan]
-    P --> S[Search and read]
-    S --> C[Check each claim]
-    C -->|still open| S
-    C --> W[Write and compare<br/>every sentence]
-    W --> R[Review]
-    R -->|redraft| W
-    R -->|evidence missing| S
-    R --> F([Cited report])
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/flow-dark.svg">
+  <img src="docs/images/flow-light.svg" alt="The steps of a run: plan, search and read, check, write, review, cited report. Open questions go from check back to search. A review can ask for a redraft or send the agents back to search for missing evidence." width="100%">
+</picture>
 
 | Step | What happens |
 | --- | --- |

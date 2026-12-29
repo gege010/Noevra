@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 206" font-family="-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif" text-anchor="middle">
+<defs><marker id="a" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1 8.5 5 1 9" fill="none" stroke="#8a8a92" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></marker></defs>
+<rect x="6" y="62" width="128" height="56" rx="14" fill="#f3f3f6"/>
+<text x="70.0" y="95.5" font-size="16" font-weight="600" fill="#1d1d1f">Plan</text>
+<path d="M137 90.0H154" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="158" y="62" width="128" height="56" rx="14" fill="#f3f3f6"/>
+<text x="222.0" y="95.5" font-size="16" font-weight="600" fill="#1d1d1f">Search and read</text>
+<path d="M289 90.0H306" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="310" y="62" width="128" height="56" rx="14" fill="#f3f3f6"/>
+<text x="374.0" y="95.5" font-size="16" font-weight="600" fill="#1d1d1f">Check</text>
+<path d="M441 90.0H458" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="462" y="62" width="128" height="56" rx="14" fill="#f3f3f6"/>
+<text x="526.0" y="95.5" font-size="16" font-weight="600" fill="#1d1d1f">Write</text>
+<path d="M593 90.0H610" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="614" y="62" width="128" height="56" rx="14" fill="#f3f3f6"/>
+<text x="678.0" y="95.5" font-size="16" font-weight="600" fill="#1d1d1f">Review</text>
+<path d="M745 90.0H762" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<rect x="766" y="62" width="128" height="56" rx="28" fill="#0060c0"/>
+<text x="830.0" y="95.5" font-size="16" font-weight="600" fill="#fff">Cited report</text>
+<path d="M374.0 58V42Q374.0 30 362.0 30H234.0Q222.0 30 222.0 42V58" fill="none" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="298.0" y="22" font-size="15" fill="#62626a">still open</text>
+<path d="M678.0 58V42Q678.0 30 666.0 30H538.0Q526.0 30 526.0 42V58" fill="none" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="602.0" y="22" font-size="15" fill="#62626a">redraft</text>
+<path d="M678.0 122V148Q678.0 160 666.0 160H234.0Q222.0 160 222.0 148V122" fill="none" stroke="#8a8a92" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="450.0" y="181" font-size="15" fill="#62626a">evidence missing</text>
+</svg>
