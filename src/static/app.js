@@ -26,8 +26,8 @@ const state = {
 };
 const DEPTHS = {
   quick: "One round of searches and a short report. About 3 to 12 minutes.",
-  standard: "More searches, then another round for whatever is still open. About 5 to 15 minutes.",
-  deep: "The most searches, up to three rounds and more sources read in full. About 8 to 30 minutes.",
+  standard: "A second round for whatever is still open. About 5 to 15 minutes.",
+  deep: "Up to three rounds, with more read in full. About 8 to 30 minutes.",
 };
 const ENGINES = {
   openalex: "OpenAlex",
@@ -135,6 +135,7 @@ function go(path) {
 }
 function showView(view, title) {
   state.view = view;
+  document.body.dataset.view = view;
   window.NoevraControls?.close();
   for (const name of ["home", "plan", "running", "report", "library"])
     $(name + "View").hidden = name !== view;
@@ -167,6 +168,8 @@ function route() {
 }
 async function openJob(id) {
   const ticket = ++state.ticket;
+  // The question field is not what this address asked for, so it does not flash by first.
+  $("homeView").hidden = true;
   try {
     const job = await request(`/api/v1/research/${encodeURIComponent(id)}`);
     if (ticket !== state.ticket) return;
@@ -211,7 +214,7 @@ function saveBrief() {
 function setQuestion(question, guidance = "") {
   $("queryInput").value = question;
   $("deskPlan").value = guidance;
-  $("guidanceBox").open = Boolean(guidance);
+  $("guidanceBox").hidden = !guidance;
   showFormError("");
   saveBrief();
 }
@@ -275,7 +278,7 @@ async function addDocuments(files) {
 function detachDocument(n) {
   const [doc] = state.documents.splice(n, 1);
   renderDocuments();
-  $("documentInput").focus();
+  $("addMenu").firstElementChild.focus();
   // The server keeps it when an investigation in the library still refers to it.
   request(`/api/v1/documents/${doc.id}`, { method: "DELETE" }).catch(() => {});
 }
@@ -324,16 +327,16 @@ function investigation() {
     documents: state.documents.map((doc) => doc.id),
   };
 }
-async function busy(button, label, work) {
-  const text = button.textContent;
+async function busy(button, doing, work) {
+  const label = [...button.childNodes];
   button.disabled = true;
-  button.textContent = label;
+  button.textContent = doing;
   button.setAttribute("aria-busy", "true");
   try {
     return await work();
   } finally {
     button.disabled = false;
-    button.textContent = text;
+    button.replaceChildren(...label);
     button.removeAttribute("aria-busy");
   }
 }
@@ -411,7 +414,9 @@ const EXAMPLE = (() => {
 })();
 async function renderHomeMap() {
   const host = $("homeMap");
+  if (!state.jobsLoaded) return;
   const latest = state.jobs.find((job) => job.status === "done" && job.claims?.supported);
+  $("starters").hidden = Boolean(latest);
   if (host.dataset.shown === (latest?.job_id || "example")) return;
   host.dataset.shown = latest?.job_id || "example";
   let report = null;
@@ -426,7 +431,7 @@ async function renderHomeMap() {
       onSelect: () => go(`#/r/${report.job_id}`),
       onSource: () => go(`#/r/${report.job_id}`),
     });
-    note.innerHTML = `<h2>Your latest report</h2><p>${esc(questionOf(report))}</p><a href="#/r/${esc(report.job_id)}">Open report</a>`;
+    note.innerHTML = `<h2>Your latest report</h2><p>${esc(questionOf(report))}</p>${balance(latest.claims)}<a href="#/r/${esc(report.job_id)}">Open report</a>`;
   } else {
     window.NoevraMap.mount(map, EXAMPLE.sources, EXAMPLE.claims, {
       caption: "Example map. Choose a claim.",
@@ -783,7 +788,9 @@ async function loadJobs() {
   } catch (error) {
     state.libraryError = error.message;
   }
+  state.jobsLoaded = true;
   const active = state.jobs.filter(isRunning).length;
+  document.body.classList.toggle("investigating", active > 0);
   $("libraryCount").innerHTML = active ? `${active}<span> running</span>` : "";
   if (state.view === "library") renderLibrary();
   if (state.view === "home") renderHomeMap();
@@ -800,6 +807,7 @@ function balance(claims = {}) {
     .join("")}</span>`;
 }
 function renderLibrary() {
+  if (!state.jobsLoaded) return;
   const words = $("librarySearch").value.trim().toLowerCase();
   const jobs = state.jobs.filter((job) => questionOf(job).toLowerCase().includes(words));
   if (!jobs.length) {
@@ -855,6 +863,17 @@ function bindEvents() {
     if (action === "settings") window.NoevraWorkspace.openSettings();
     if (action === "connections") window.NoevraWorkspace.openSettings("connections");
     if (action === "model") openModelSettings();
+    if (action === "documents") $("documentInput").click();
+    if (action === "guidance") {
+      $("guidanceBox").hidden = false;
+      $("deskPlan").focus();
+    }
+    if (action === "no-guidance") {
+      $("deskPlan").value = "";
+      $("guidanceBox").hidden = true;
+      saveBrief();
+      $("addMenu").firstElementChild.focus();
+    }
     if (action === "refresh") loadJobs();
     if (hit("close")) $(hit("close").dataset.close).close();
     if (hit("retry")) runAgain(state.run);
@@ -883,7 +902,7 @@ function bindEvents() {
       hit("add-search").previousElementSibling.querySelector("input").focus();
     }
     for (const menu of document.querySelectorAll(".export-menu[open]"))
-      if (!menu.contains(event.target)) menu.open = false;
+      if (!menu.contains(event.target) || action) menu.open = false;
   });
   document.addEventListener("keydown", (event) => {
     const command = event.ctrlKey || event.metaKey;
@@ -892,7 +911,10 @@ function bindEvents() {
       $("researchForm").requestSubmit();
     }
     if (event.key === "Escape")
-      document.querySelectorAll(".export-menu[open]").forEach((menu) => (menu.open = false));
+      document.querySelectorAll(".export-menu[open]").forEach((menu) => {
+        menu.open = false;
+        menu.firstElementChild.focus();
+      });
   });
   $("researchForm").addEventListener("submit", startResearch);
   $("researchForm").addEventListener("input", () => {
@@ -942,8 +964,9 @@ function bindEvents() {
   addEventListener("pagehide", stopObservation);
 }
 async function loadWorkspace() {
-  await Promise.allSettled([loadProviders(), loadJobs()]);
+  // The address opens at once; models and the library arrive behind it.
   route();
+  await Promise.allSettled([loadProviders(), location.hash === "#/library" ? null : loadJobs()]);
 }
 async function init() {
   window.NoevraWorkspace.init();

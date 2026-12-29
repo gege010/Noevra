@@ -6,6 +6,10 @@ A quiet page for serious reading. The interface stays neutral and spacious so th
 
 The one bold element is the **evidence map**. Sources stand on the sides of a triangle, one corner per search lane, and a claim sits where their sightlines meet. The logo is the same triangle. Nothing else on the page competes with it.
 
+The mark carries the brand: a triangle with a point inside it. It is the logo, the browser icon, the lock screen, and in miniature every report's own map. While agents work, the point in the logo visits the three corners it is weighing.
+
+The interface follows Apple's Human Interface Guidelines where they apply to a web page: controls float above content, one prominent action per area, grouped lists for settings, menus for what is not needed at first, sheets and a tab bar on phones.
+
 The owner rejected an earlier nautical chart theme as too decorated. Do not bring back themed frames, textures or illustrated controls.
 
 ## Colour
@@ -19,6 +23,7 @@ Tokens live at the top of `src/static/app.css`.
 | `--raised` | Fields, menus, dialogs | `#ffffff` | `#212125` |
 | `--tint` | Segmented controls, quiet buttons, hover | `#e8e8ed` | `#2c2c31` |
 | `--ink`, `--muted` | Text | `#1d1d1f`, `#62626a` | `#f5f5f7`, `#a4a4ac` |
+| `--glass`, `--glass-edge` | Floating navigation and tools | white at 72% | grey at 66% |
 | `--accent` | Links, focus, selection on the map | `#0060c0` | `#6cb2ff` |
 | `--accent-fill` | The main action, white text | `#0068d1` | `#0a6cdb` |
 | `--supported` | Claim supported | `#0a7a5c` | `#4fcfa3` |
@@ -37,7 +42,8 @@ Blue means "you can act on this". Status colours belong to claims, and each stat
 
 ## Components
 
-- **Question field.** The first page is one centred field with depth, model and start inside it. Added documents are listed inside the field, one line each. The latest report and its map follow below.
+- **Glass.** Navigation and tools sit in floating capsules that blur what passes beneath them. The bar behind them has no edge; the page fades out under it. Glass is only for these controls, never for content. It turns solid when the device asks for less transparency.
+- **Question field.** The first page is one centred field with one row of controls: add, depth, model and start. The add menu holds documents and instructions, which appear in the field once they are used. The latest report and its map follow below; a first visit shows three example questions and an example map instead.
 - **Evidence map** (`evidence-map.js`). A filled point on the edge is a source a claim used, with its reference number; a hollow one was read but not used. Lines appear only for passages that support or weaken. Pointing at a claim or a source lights its sightlines; choosing a source opens it.
 - **Small map** (`thumb`). The same drawing for a library row, from the `map` field of the job list. A stopped run is an empty dashed triangle.
 - **Lane mark** (`laneMark`). A triangle with one corner marked.
@@ -46,16 +52,17 @@ Blue means "you can act on this". Status colours belong to claims, and each stat
 - **Quick search** (`#palette`). Reports and actions from one field, opened by Ctrl or Cmd K. `/` goes to the field of the page.
 - **Buttons.** One blue pill for the main action, a grey pill for the alternative, icon and word for tools, blue text for the rest.
 - **Progress.** Five bars: filled for done, moving for now, pale for later, with the time since the question was asked.
-- **Claim strip.** One mark per claim under the report title. Each opens its claim.
+- **Claim counts.** Under the report title, one tinted label per status that occurs. Each opens the evidence filtered to it.
+- **Grouped list.** Settings and connections: label on the left, control on the right, one white panel per subject on the grey dialog. Changes apply at once, so Settings has a close button and no confirmation.
 - **Citation.** A small round number that opens its passage. Pointing at it or focusing it previews the passage in place.
 - **Change list.** On the method page, a removed sentence is struck through; a corrected one shows its new wording below.
 - **Passage.** Hangs from its claim on a line that ends in a source point: solid for, dashed against, dotted when it does not settle the claim.
 
 ## Layout
 
-One column to ask, two to read. Space and alignment separate things first, a hairline second, a panel only when a group needs to stand apart. The report views and tools stay under the top bar while reading, except on phones. The report has contents on the left, text, then the map or inspector on the right. Below 1080 pixels the contents fold away and the inspector opens as a sheet, below 860 columns stack, below 640 controls fill the width. Touch targets are at least 40 pixels high, apart from links inside text, segments in the depth control and the marks in the claim strip.
+One column to ask, two to read. Space and alignment separate things first, a hairline second, a panel only when a group needs to stand apart. While reading, the report views and tools take the place of the top bar, so there is one bar and not two. The report has contents on the left, text, then the map or inspector on the right. Below 1080 pixels the contents fold away and the inspector opens as a sheet, below 860 columns stack, below 640 controls fill the width, Ask, Library and search move to a floating bar at the bottom, and settings rise as a sheet. Touch targets are at least 40 pixels high, apart from links inside text and segments in the depth control.
 
-Buttons, search and segments are pills. Fields have 12 pixel corners, menus 16, panels and dialogs 24 to 36. Shadows are only for things that float: the question field, menus, dialogs, messages.
+Buttons, search and segments are pills. Fields have 12 pixel corners, menus 16, panels and dialogs 24 to 36. Shadows are only for things that float: navigation, the question field, menus, dialogs, messages.
 
 ## Words
 

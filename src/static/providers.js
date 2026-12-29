@@ -51,7 +51,7 @@
       .filter(([, entries]) => entries.length)
       .map(
         ([title, entries]) =>
-          `<section class="provider-group"><h4>${title}</h4>${entries.map(row).join("")}</section>`,
+          `<section class="provider-group"><h4>${title}</h4><div class="provider-list">${entries.map(row).join("")}</div></section>`,
       )
       .join("");
   }
@@ -84,11 +84,8 @@
   }
   function renderReadiness() {
     const loading = Boolean(catalogs[state.provider]?.loading);
-    $("connectionHint").hidden = Boolean(state.model);
-    $("connectionHintText").textContent = loading
-      ? "Finding models available to your account…"
-      : "Noevra needs a language model to work with.";
-    $("connectWorkspaceBtn").hidden = loading;
+    $("connectionHint").hidden = loading || Boolean(state.model);
+    $("connectionHintText").textContent = "Noevra needs a language model to work with.";
   }
   function renderModels() {
     const catalog = catalogs[state.provider],

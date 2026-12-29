@@ -61,18 +61,11 @@ function renderStats() {
   const report = state.report;
   const counts = Object.keys(window.NoevraMap.STATUS)
     .map((status) => [status, claims().filter((c) => window.NoevraMap.known(c.status) === status).length])
-    .filter(([, count]) => count)
-    .map(([status, count]) => [status, `<b>${count}</b> ${statusName(status).toLowerCase()}`]);
+    .filter(([, count]) => count);
   $("claimStrip").innerHTML = counts
     .map(
-      ([status, label]) =>
-        `<div><p>${label}</p>${claims()
-          .map((claim, n) =>
-            window.NoevraMap.known(claim.status) === status
-              ? `<button type="button" data-claim-index="${n}" aria-label="${esc(claim.claim)}" title="${esc(claim.claim)}">${statusMark(claim.status)}</button>`
-              : "",
-          )
-          .join("")}</div>`,
+      ([status, count]) =>
+        `<button class="${status}" type="button" data-claims="${status}">${statusMark(status)}<b>${count}</b> ${statusName(status).toLowerCase()}</button>`,
     )
     .join("");
   $("countEvidence").textContent = claims().length || "";
@@ -531,7 +524,7 @@ function setReportTab(name, focus = false) {
     if (active && focus) tab.focus({ preventScroll: true });
   });
   // The bar stays in reach while reading, so a new view starts at its own top.
-  const start = $("reportBody").getBoundingClientRect().top + scrollY - document.querySelector(".report-bar").offsetHeight - 60;
+  const start = $("reportBody").getBoundingClientRect().top + scrollY - document.querySelector(".report-bar").offsetHeight - 24;
   if (scrollY > start) scrollTo({ top: start, behavior: "instant" });
 }
 function bindReport() {
@@ -555,6 +548,11 @@ function bindReport() {
     if (hit("[data-ask]")) {
       event.preventDefault();
       goToAsk();
+    }
+    if (hit("[data-claims]")) {
+      state.evidenceFilter = hit("[data-claims]").dataset.claims;
+      renderEvidence();
+      setReportTab("Evidence", true);
     }
     if (hit("[data-tab]")) setReportTab(hit("[data-tab]").dataset.tab);
     if (hit("[data-open-tab]")) setReportTab(hit("[data-open-tab]").dataset.openTab, true);

@@ -106,7 +106,7 @@
       { name: `Use the ${dark ? "light" : "dark"} theme`, icon: dark ? "sun" : "moon", run: () => root.NoevraWorkspace.setTheme(dark ? "light" : "dark") },
       { name: "Choose a model", icon: "sliders", run: openModelSettings },
       { name: "Settings", icon: "sliders", run: () => root.NoevraWorkspace.openSettings("appearance") },
-      { name: "Connections", icon: "sliders", run: () => root.NoevraWorkspace.openSettings("connections") },
+      { name: "Connections", icon: "link", run: () => root.NoevraWorkspace.openSettings("connections") },
     );
     return list;
   }

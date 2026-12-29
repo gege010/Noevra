@@ -103,7 +103,7 @@
     if (!headings.length || $("panelDocument").hidden || $("reportView").hidden) return;
     let active = headings[0];
     for (const heading of headings)
-      if (heading.getBoundingClientRect().top <= 230) active = heading;
+      if (heading.getBoundingClientRect().top <= 130) active = heading;
     if (scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 4)
       active = headings.at(-1);
     $("reportToc")

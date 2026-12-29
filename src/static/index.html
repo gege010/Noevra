@@ -2,7 +2,7 @@
 <html lang="en" data-theme="light">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="referrer" content="no-referrer" />
     <meta name="theme-color" content="#ffffff" />
     <meta
@@ -12,6 +12,7 @@
     <title>Noevra</title>
     <link rel="icon" href="/static/mark.svg" type="image/svg+xml" />
     <link rel="preload" href="/static/fonts/Manrope.ttf" as="font" type="font/ttf" crossorigin />
+    <link rel="preload" href="/static/fonts/SourceSerif4.woff2" as="font" type="font/woff2" crossorigin />
     <script src="/static/appearance.js?v=1.0.0"></script>
     <link rel="stylesheet" href="/static/app.css?v=1.0.0" />
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css" />
@@ -93,6 +94,12 @@
           <rect x="8" y="8" width="12" height="13" rx="2" />
           <path d="M15 8V3H3v13h5" />
         </symbol>
+        <symbol id="i-ask" viewBox="0 0 24 24">
+          <path d="M20 11.5a7.5 7.5 0 0 1-11 6.6L4.5 19.5l1.3-4.2A7.5 7.5 0 1 1 20 11.5Z" />
+        </symbol>
+        <symbol id="i-link" viewBox="0 0 24 24">
+          <path d="M10 14a4 4 0 0 0 5.7 0l3-3A4 4 0 0 0 13 5.3l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" />
+        </symbol>
         <symbol id="i-clock" viewBox="0 0 24 24">
           <circle cx="12" cy="12" r="9" />
           <path d="M12 7v5l3 2" />
@@ -106,8 +113,8 @@
     <header class="topbar">
       <a class="wordmark" href="#/" aria-label="Noevra, ask a question"><svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path class="brand-side" d="M16 4 3.5 27M3.5 27h25"/><path class="brand-counter" d="M28.5 27 16 4"/><circle cx="16" cy="19.3" r="3.4"/></svg><span>Noevra</span></a>
       <nav class="primary-nav" aria-label="Main">
-        <a href="#/" data-nav="home">Ask</a>
-        <a href="#/library" data-nav="library">Library<span id="libraryCount"></span></a>
+        <a href="#/" data-nav="home"><svg class="icon" aria-hidden="true"><use href="#i-ask" /></svg>Ask</a>
+        <a href="#/library" data-nav="library"><svg class="icon" aria-hidden="true"><use href="#i-book" /></svg>Library<span id="libraryCount"></span></a>
       </nav>
       <div class="topbar-actions">
         <button class="icon-button" id="paletteBtn" type="button" aria-label="Quick search" aria-keyshortcuts="Control+K Meta+K" title="Quick search (Ctrl K)">
@@ -133,28 +140,32 @@
                 placeholder="Does remote work make software teams less productive?"
                 aria-describedby="formError"
               ></textarea>
-              <div class="composer-extras">
-              <details class="guidance" id="guidanceBox">
-                <summary>Tell the agents what to check</summary>
-                <label class="visually-hidden" for="deskPlan">What the agents should check</label>
+              <div class="guidance" id="guidanceBox" hidden>
+                <label for="deskPlan">What the agents should check</label>
+                <button class="icon-button" type="button" data-action="no-guidance" aria-label="Remove these instructions"><svg class="icon" aria-hidden="true"><use href="#i-close" /></svg></button>
                 <textarea
                   id="deskPlan"
                   rows="2"
                   maxlength="1500"
                   placeholder="Studies since 2020. Separate self-reported from measured output."
                 ></textarea>
-              </details>
-              <label class="attach" for="documentInput"
-                >Add your own documents<input
-                  class="visually-hidden"
-                  type="file"
-                  id="documentInput"
-                  accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
-                  multiple
-              /></label>
-              <ul class="attached" id="documentList" aria-label="Your documents" hidden></ul>
               </div>
+              <ul class="attached" id="documentList" aria-label="Your documents" hidden></ul>
+              <input
+                hidden
+                type="file"
+                id="documentInput"
+                accept=".pdf,.txt,.md,.markdown,application/pdf,text/plain,text/markdown"
+                multiple
+              />
               <div class="composer-bar">
+                <details class="export-menu add-menu" id="addMenu">
+                  <summary class="icon-button" aria-label="Add to your question" title="Add to your question"><svg class="icon" aria-hidden="true"><use href="#i-plus" /></svg></summary>
+                  <div class="export-options">
+                    <button type="button" data-action="documents">Your own documents<small>PDF, text or Markdown, read as sources</small></button>
+                    <button type="button" data-action="guidance">Instructions<small>What the agents should check</small></button>
+                  </div>
+                </details>
                 <fieldset class="depth" id="depthField">
                   <legend class="visually-hidden">Depth</legend>
                   <label><input type="radio" name="depth" value="quick" /><span>Quick</span></label>
@@ -165,7 +176,7 @@
                   <span class="visually-hidden">Model:</span><span id="composerModel">Choose model</span
                   ><svg class="icon" aria-hidden="true"><use href="#i-chevron" /></svg>
                 </button>
-                <button class="primary-button" id="startResearchBtn" type="submit">Start research</button>
+                <button class="primary-button" id="startResearchBtn" type="submit">Start <span class="wide">research</span></button>
               </div>
             </div>
             <div class="composer-foot">
@@ -180,7 +191,7 @@
               </button>
             </div>
           </form>
-          <div class="starters" aria-labelledby="startersTitle">
+          <div class="starters" id="starters" aria-labelledby="startersTitle" hidden>
             <h2 id="startersTitle">Or try one of these</h2>
             <button type="button" data-domain="cs_ai" data-query="How do retrieval-augmented generation and fine-tuning compare for domain-specific question answering?">
               When is retrieval better than fine-tuning a language model?
@@ -255,16 +266,16 @@
               <button role="tab" id="tabNotes" data-tab="Notes" aria-controls="panelNotes" aria-selected="false" tabindex="-1">Notes<span id="countNotes"></span></button>
             </div>
             <div class="report-exports">
-              <button class="tool-button" id="copyReportBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><span>Copy</span></button>
+              <button class="tool-button" id="copyReportBtn" type="button" title="Copy"><svg class="icon" aria-hidden="true"><use href="#i-copy" /></svg><span>Copy</span></button>
               <details class="export-menu">
-                <summary class="tool-button"><svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>Export</summary>
+                <summary class="tool-button" title="Export"><svg class="icon" aria-hidden="true"><use href="#i-download" /></svg>Export</summary>
                 <div class="export-options">
                   <button data-export="pdf" type="button">PDF<small>Typeset, ready to share</small></button>
                   <button data-export="download" type="button">Markdown<small>Plain text with links</small></button>
                   <button data-export="bibtex" type="button">BibTeX<small>References only</small></button>
                 </div>
               </details>
-              <button class="tool-button" id="runAgainBtn" type="button"><svg class="icon" aria-hidden="true"><use href="#i-again" /></svg>Run again</button>
+              <button class="tool-button" id="runAgainBtn" type="button" title="Run again"><svg class="icon" aria-hidden="true"><use href="#i-again" /></svg>Run again</button>
             </div>
           </div>
         </header>
@@ -353,6 +364,7 @@
       <div class="settings-body">
         <section class="settings-section">
           <h3>Model</h3>
+          <div class="group">
           <div class="field">
             <label for="providerSelect">Provider</label
             ><select id="providerSelect">
@@ -362,6 +374,7 @@
           <div class="field">
             <label for="modelSelect">Model</label
             ><select id="modelSelect"></select>
+          </div>
           </div>
           <p id="catalogStatus" role="status" class="connection-status"></p>
           <div class="connection-actions">
@@ -386,6 +399,7 @@
         </section>
         <section class="settings-section">
           <h3>Sources and report</h3>
+          <div class="group">
           <div class="field">
             <label for="domainSelect">Field</label
             ><select id="domainSelect">
@@ -397,8 +411,7 @@
               <option value="policy">Public policy</option>
             </select>
           </div>
-          <div class="field-pair">
-            <div class="field">
+                      <div class="field">
               <label for="languageSelect">Report language</label
               ><select id="languageSelect" data-segments>
                 <option value="en">English</option>
@@ -414,9 +427,8 @@
                 <option value="harvard">Harvard</option>
               </select>
             </div>
-          </div>
           <fieldset class="collection-fields">
-            <legend>Where to look</legend>
+            <legend class="visually-hidden">Where to look</legend>
             <label
               ><input type="checkbox" id="includeAcademic" checked /><span
                 >Academic literature<small
@@ -439,6 +451,7 @@
               <option value="30">30</option>
               <option value="50">50</option>
             </select>
+          </div>
           </div>
         </section>
       </div>
@@ -532,14 +545,12 @@
           </div>
         </section>
       </div>
-      <div class="dialog-footer">
-        <span>Credentials are never saved in browser storage.</span>
-      </div>
     </dialog>
     <dialog id="unlockDialog" class="help-dialog" aria-labelledby="unlockTitle">
       <form id="unlockForm">
         <div class="dialog-header">
           <div>
+            <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path class="brand-side" d="M16 4 3.5 27M3.5 27h25"/><path class="brand-counter" d="M28.5 27 16 4"/><circle cx="16" cy="19.3" r="3.4"/></svg>
             <h2 id="unlockTitle">This workspace is locked</h2>
             <p>Enter the workspace password to continue.</p>
           </div>
@@ -585,19 +596,17 @@
             data-settings-tab="appearance"
             aria-pressed="true"
           >
-            Appearance</button
+            <svg class="icon" aria-hidden="true"><use href="#i-sun" /></svg>Appearance</button
           ><button data-settings-tab="defaults" aria-pressed="false">
-            Research defaults</button
+            <svg class="icon" aria-hidden="true"><use href="#i-sliders" /></svg>Research</button
           ><button data-settings-tab="connections" aria-pressed="false">
-            Connections
+            <svg class="icon" aria-hidden="true"><use href="#i-link" /></svg>Connections
           </button>
         </nav>
         <div class="workspace-settings-content">
           <section data-settings-panel="appearance">
-            <h3>Appearance</h3>
-            <p class="settings-intro">
-              How the workspace looks and how reports read.
-            </p>
+            <h3 class="visually-hidden">Appearance</h3>
+            <div class="group">
             <div class="field">
               <label for="appearanceTheme">Color theme</label
               ><select id="appearanceTheme" data-segments>
@@ -622,12 +631,14 @@
                 ></span
               ><input type="checkbox" id="reduceMotion" role="switch"
             /></label>
+            </div>
           </section>
           <section data-settings-panel="defaults" hidden>
-            <h3>Defaults</h3>
+            <h3 class="visually-hidden">Research</h3>
             <p class="settings-intro">
               Every new question starts with these. You can change them per investigation.
             </p>
+            <div class="group">
             <div class="field">
               <label for="defaultDepth">Research depth</label
               ><select id="defaultDepth" data-segments>
@@ -661,9 +672,10 @@
                 <option value="50">50</option>
               </select>
             </div>
+            </div>
           </section>
           <section data-settings-panel="connections" hidden>
-            <h3>Connections</h3>
+            <h3 class="visually-hidden">Connections</h3>
             <p class="settings-intro">
               Noevra needs one AI model to work with. Connect any one of these.
             </p>
@@ -676,16 +688,13 @@
       </div>
       <div class="dialog-footer">
         <span></span><button class="text-button" id="lockWorkspaceBtn" type="button" hidden>
-          Lock workspace</button
-        ><button class="solid-button" data-close="settingsDialog">
-          Done
-        </button>
+          Lock workspace</button>
       </div>
     </dialog>
     <dialog id="palette" class="palette" aria-label="Quick search">
       <div class="palette-field">
         <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
-        <input id="paletteInput" type="text" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" aria-label="Search reports and actions" placeholder="Find a report or an action" autocomplete="off" spellcheck="false" />
+        <input id="paletteInput" type="text" role="combobox" aria-expanded="true" aria-controls="paletteList" aria-autocomplete="list" aria-label="Search reports and actions" placeholder="Find a report or action" autocomplete="off" spellcheck="false" />
         <button class="text-button" data-close="palette" type="button">Close</button>
       </div>
       <div id="paletteList" class="palette-list" role="listbox" aria-label="Results"></div>
