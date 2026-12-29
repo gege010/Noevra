@@ -1,21 +1,50 @@
-# Noevra
+<div align="center">
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/logo-dark.png">
+  <img src="docs/images/logo-light.png" alt="Noevra" width="380">
+</picture>
+
+### Ask a question. Find out what holds up.
+
+A research agent that runs on your computer and writes cited reports in which every claim opens the exact passage behind it.
 
 [![CI](https://github.com/gege010/Noevra/actions/workflows/ci.yml/badge.svg)](https://github.com/gege010/Noevra/actions/workflows/ci.yml)
+[![Python 3.11 and 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-0060c0)](pyproject.toml)
+[![MIT License](https://img.shields.io/badge/license-MIT-0060c0)](LICENSE)
 
-Noevra is a local agentic researcher. Ask a question and its agents plan the search, read the sources, look for evidence against their own findings, and go back for whatever is still missing. You get a cited report in which every claim opens the exact passage behind it.
+[Quick start](#quick-start) &nbsp;&nbsp; [How it works](#how-it-works) &nbsp;&nbsp; [Models](#connect-a-model) &nbsp;&nbsp; [Configuration](#configuration) &nbsp;&nbsp; [Development](#development)
 
-![A finished investigation: a triangular map links each claim to the sources that support it, next to the claims and their quoted passages](docs/images/evidence-map.jpg)
+</div>
 
-- **See what holds up.** Each claim is marked supported, contested, unverified or out of date.
-- **Check the passage.** Quotes are matched against the source text, then judged by a separate reading.
-- **Steer the work.** Review and edit the plan before any search runs.
-- **Bring your own documents.** Add PDF, text or Markdown files and they are read beside what the search finds.
-- **Ask further.** Question a finished report. The answer comes from its sources and every sentence is checked against them.
-- **Keep it.** Investigations stay in a searchable library on your computer, with export to PDF, Markdown and BibTeX.
+<br>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/report-dark.webp">
+  <img src="docs/images/report-light.webp" alt="A finished Noevra report on working from home: the question, 42 supported and 3 contested claims, the written answer with numbered citations, and a triangular map of the evidence">
+</picture>
+
+## Why Noevra
+
+Most research assistants give you an answer with links. You still have to find out which sentence in which source stands behind it, and whether anything speaks against it. Noevra does that part of the work and shows it to you.
+
+- **It argues with itself.** Agents search in three directions at once: primary evidence, independent checks and counter-evidence. Whatever is still open can send them back to search.
+- **It quotes, and checks the quote.** Code finds each passage in the collected source, then a separate reading judges whether the passage really says it.
+- **It says what it does not know.** Claims are marked supported, contested, unverified or out of date, and the report names what failed or stayed open.
+- **It is yours.** Reports, sources and your own documents stay in a library on your computer. Use a model plan you already pay for, an API key or a local model.
+
+## See the evidence
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/evidence-dark.webp">
+  <img src="docs/images/evidence-light.webp" alt="The evidence view: a triangle with sources along its sides and claims inside, next to a contested claim with the quoted passages for and against it">
+</picture>
+
+Sources stand on the edge of the triangle, one corner for each direction of the search. Lines join each claim to the sources that bear on it. Choose any point to see what connects them, and read the quoted passages beside it.
 
 ## Quick start
 
-Install Git and Python 3.11 or 3.12, then run the following commands.
+You need Git and Python 3.11 or 3.12.
 
 ```sh
 git clone https://github.com/gege010/Noevra.git
@@ -23,54 +52,127 @@ cd Noevra
 python run.py
 ```
 
-Open **http://127.0.0.1:8000**. The first launch downloads dependencies into a project-local virtual environment. Later launches reuse it. On Windows you can use `py -3.11 run.py`. On macOS or Linux use `python3 run.py` if needed. Press **Ctrl+C** to stop the server.
+Open **http://127.0.0.1:8000**. The first start installs everything into a virtual environment inside the project; later starts reuse it. Press **Ctrl+C** to stop.
 
-## Run your first investigation
+> [!TIP]
+> If `python` is not the right version, use `py -3.11 run.py` on Windows or `python3 run.py` on macOS and Linux.
 
-1. Open **Settings**, then **Connections**. Whatever is ready on this computer is already connected: Claude Code, Codex, a key in `.env`, a running Ollama or LM Studio. For anything else choose **Connect** and paste a key. Then pick a model by its exact version.
-2. Type a question and choose a depth. Quick takes about 3 to 12 minutes, standard 5 to 15, deep 8 to 30. Stronger models read more and take longer.
-3. Choose **Start research**, or **Review the plan first** to edit the sub-questions and searches.
-4. Read the report. Choose a citation to see its passage, or open **Evidence** to see how the claims and sources connect.
-5. Ask about anything the report left out in **Ask about this report**, below the text.
-6. Find it again in **Library**. **Export** offers PDF, Markdown and BibTeX.
+### Your first investigation
 
-The workspace starts without credentials. Running research requires a model connection and network access for source retrieval. Model and search providers may charge for requests. Even with local inference, enabled source searches reach external services. Check the original sources before relying on a finding.
+1. **Connect a model** in **Settings > Connections**. What is ready on your computer is already connected.
+2. **Ask a question** and choose a depth. The **+** button adds your own PDF, text or Markdown files, or instructions for the agents.
+3. **Start research**, or choose **Review the plan first** to edit the sub-questions and searches.
+4. **Read and check.** A citation opens its passage, and **Evidence** shows how claims and sources connect.
+5. **Ask further** below the report. The answer comes from the same sources and is checked the same way.
+6. **Take it with you** as PDF, Markdown or BibTeX, or find it again in the **Library**.
 
-## Configuration and storage
+| Depth | What it does | Usual time |
+| --- | --- | --- |
+| Quick | One round of searching and checking | 3 to 12 minutes |
+| Standard | A second round for whatever is still open | 5 to 15 minutes |
+| Deep | Up to three rounds, with more sources read | 8 to 30 minutes |
 
-| Task | Where to start |
+Stronger models read more and take longer.
+
+## How it works
+
+```mermaid
+flowchart LR
+    Q([Your question]) --> P[Plan]
+    P --> S[Search and read]
+    S --> C[Check each claim]
+    C -->|still open| S
+    C --> W[Write and compare<br/>every sentence]
+    W --> R[Review]
+    R -->|redraft| W
+    R -->|evidence missing| S
+    R --> F([Cited report])
+```
+
+| Step | What happens |
 | --- | --- |
-| Use a Claude or ChatGPT plan | Install [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli) on the same computer and sign in there once (`claude auth login` or `codex login`). Then open **Settings > Connections**. Research counts toward your plan's usage limits. Noevra never sees the sign-in token. This works only for your own local copy, not on a shared server. |
-| Connect a hosted model | Choose Claude API, OpenAI API, Gemini API, DeepSeek API, Groq API or OpenRouter in **Settings > Connections**, and paste a key. The page links to where each key is made, and the model list comes from the provider. |
-| Configure server-side credentials | Copy [.env.example](.env.example) to `.env`, fill the settings you need, and restart. Credentials entered through the browser last only for the current tab session. |
-| Get fuller searches | OpenAlex often refuses searches without a key. Request a free one at [openalex.org](https://openalex.org), set `OPENALEX_API_KEY` in `.env`, and restart. |
-| Research rules, prices and events | Set `TAVILY_API_KEY` in `.env` for web search with official sites and publication dates. Without it, the web search covers Wikipedia only. |
-| Find a report or an action | Press Ctrl K, or Cmd K on a Mac. |
-| Choose where research is saved | Set `NOEVRA_DATA_DIR` and leave `DATABASE_URL` empty to use SQLite there. The local launcher defaults to `data/`. |
-| Back up the library | Stop the server and copy the complete data directory. Each running workspace needs its own database. |
-| Check a startup problem | Run `python run.py --check`. If the port is busy, try `python run.py --port 8001`. |
-| Run with Docker | With Docker Compose 2.24 or newer, run `docker compose up --build`. Compose stores research in a separate named volume. |
+| **Plan** | The question is split into sub-questions and searches in three directions. You can edit the plan first. |
+| **Search and read** | OpenAlex, Crossref, arXiv, PubMed and the web are searched, reference lists followed, and public full text read. Retracted work is left out, and a news page leads to the study behind it where one can be found. |
+| **Check** | Claims are drawn from exact passages and judged again by a separate reading. Sources that share data count once. |
+| **Write** | The report is written from checked claims. Every sentence is then compared with its sources, and what they do not state is corrected or removed. |
+| **Review** | A reviewer accepts the draft, sends it back, or sends the agents back to search. |
 
-For OAuth setup, deployment settings, and hosting requirements, read the [deployment guide](DEPLOYMENT.md).
+Reference lists come from source records, never from a model. The [architecture](ARCHITECTURE.md) describes each step in detail.
+
+> [!IMPORTANT]
+> A finished report is not peer review. Paywalled papers are often judged by their abstract, and the report says so. Check the original sources before you rely on a finding.
+
+## Connect a model
+
+| You have | What to do |
+| --- | --- |
+| **A Claude or ChatGPT plan** | Install [Claude Code](https://code.claude.com/docs/en/setup) or [Codex](https://developers.openai.com/codex/cli) on the same computer and sign in once with `claude auth login` or `codex login`. Research counts toward your plan's limits. Noevra never sees the sign-in token. |
+| **An API key** | Choose Claude, OpenAI, Gemini, DeepSeek, Groq or OpenRouter in **Settings > Connections** and paste the key. The page links to where each key is made. |
+| **A model on your computer** | Start Ollama or LM Studio, and Noevra finds it. |
+
+Plans work only in your own local copy, not on a shared server. Providers may charge for requests. Even with a local model, source searches reach external services.
+
+## On small screens too
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/phones-dark.webp">
+  <img src="docs/images/phones-light.webp" alt="Noevra at phone size: the question field, a report, and the source behind a citation">
+</picture>
+
+The interface adapts from desktop to phone, in light and dark. Noevra listens only on your own computer by default, so read the [deployment guide](DEPLOYMENT.md) before you open it to other devices.
+
+## Configuration
+
+Noevra starts without any configuration. To keep keys between sessions, copy [.env.example](.env.example) to `.env`, fill in what you need and restart. Keys typed in the browser last only until you reload the tab.
+
+Two search keys make a clear difference:
+
+- **`OPENALEX_API_KEY`** gives fuller literature searches. OpenAlex often refuses searches without one; it is free at [openalex.org](https://openalex.org).
+- **`TAVILY_API_KEY`** adds web search with official sites and publication dates, for rules, prices and events. Without it, web search covers Wikipedia only.
+
+<details>
+<summary><b>Storage, backup, Docker and troubleshooting</b></summary>
+
+<br>
+
+| Task | How |
+| --- | --- |
+| Choose where research is saved | Set `NOEVRA_DATA_DIR` and leave `DATABASE_URL` empty. The default is `data/`. |
+| Back up the library | Stop the server and copy the complete data directory. Each running workspace needs its own database. |
+| Check a startup problem | Run `python run.py --check`. |
+| Use another port | Run `python run.py --port 8001`. |
+| Run with Docker | With Docker Compose 2.24 or newer, run `docker compose up --build`. Research is kept in a separate named volume. |
+| Find a report or an action | Press Ctrl K, or Cmd K on a Mac. |
+
+</details>
+
+OAuth, passwords and hosting are covered in the [deployment guide](DEPLOYMENT.md).
 
 ## Development
 
-FastAPI serves a plain HTML, CSS and JavaScript interface with no build step. LangGraph runs the agents. See the [architecture](ARCHITECTURE.md) for the research loop, the [design notes](DESIGN.md) for the interface, and the [roadmap](ROADMAP.md) for what is open.
+FastAPI serves a plain HTML, CSS and JavaScript interface with no build step. LangGraph runs the agents, and SQLite keeps the library.
 
-Run `python run.py --install`, then activate `.venv` with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash. Install the development dependencies and run the same checks as CI. The JavaScript tests require Node.js 22.
+Run `python run.py --install`, then activate `.venv` with `.\.venv\Scripts\Activate.ps1` in PowerShell or `source .venv/bin/activate` in Bash.
 
 ```sh
 python -m pip install -r requirements-dev.txt -c constraints.txt
-python -m pip check
 python scripts/check.py
 ```
 
-Automated tests isolate storage and provider traffic. The [CI workflow](.github/workflows/ci.yml) also checks startup, compiles the source, and builds a wheel on Windows and Linux.
+The checks use temporary storage and no provider quota. The JavaScript tests need Node.js 22. [CI](.github/workflows/ci.yml) runs the tests on Windows and Linux.
 
-## Help and contributions
+| Document | What it covers |
+| --- | --- |
+| [PRODUCT.md](PRODUCT.md) | Who it is for and what it promises |
+| [ARCHITECTURE.md](ARCHITECTURE.md) | How a run works and what must stay true |
+| [DESIGN.md](DESIGN.md) | The interface and its rules |
+| [DEPLOYMENT.md](DEPLOYMENT.md) | Settings, sign-in and hosting |
+| [ROADMAP.md](ROADMAP.md) | Where the work stands and what is open |
 
-Maintained by [gege010](https://github.com/gege010). For help or bug reports, open a [GitHub issue](https://github.com/gege010/Noevra/issues) with your operating system, Python version, steps to reproduce, and expected result. Remove credentials and private research content from logs. For code changes, open a pull request describing the behavior and the checks you ran.
+## Contributing
+
+Report a problem in the [issues](https://github.com/gege010/Noevra/issues) with your operating system, Python version, the steps and what you expected. Remove keys and private research from logs first. For a code change, open a pull request that describes the behavior and the checks you ran.
 
 ## License
 
-Noevra is distributed under the [MIT License](LICENSE). Bundled fonts and browser libraries include their own licenses in [src/static](src/static/).
+[MIT](LICENSE), maintained by [gege010](https://github.com/gege010). Bundled fonts and browser libraries carry their own licenses in [src/static](src/static/).
