@@ -28,7 +28,9 @@ def test_a_table_row_carries_its_caption_and_headings():
         "Vitamin D, n: 45; Vitamin D, Rate: 0.95 (0.7–1.2); P: .992."
     )
     source = {"passage": "", "excerpts": [text]}
-    assert locate("vitamin d, n: 45", source) == "Vitamin D, n: 45"
+    quote = "Table 2, Falls, By group | Primary, Any fall: Vitamin D, n: 45"
+    assert locate("vitamin d, n: 45", source) == quote, "shown with its table and row"
+    assert locate("followed each of them", source) == "followed each of them"
     assert whole_sentence("Vitamin D, n: 45", source) == row, "judged with its caption"
 
 

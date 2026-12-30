@@ -71,8 +71,16 @@ def locate(quote: str, source: dict) -> str:
         folded, positions = _fold(text)
         start = folded.find(wanted)
         if start >= 0:
-            return text[positions[start] : positions[start + len(wanted) - 1] + 1]
+            first, last = positions[start], positions[start + len(wanted) - 1] + 1
+            return text[row_start(text, first, last) : last]
     return ""
+
+
+def row_start(text: str, first: int, last: int) -> int:
+    """Where a quote begins. Figures from a table mean nothing without its name and their row."""
+    bounds = [m.end() for m in re.finditer(r"(?<=[.!?])\s+(?=[A-Z0-9“\"(])", text[:first])]
+    begin = bounds[-1] if bounds else 0
+    return begin if " | " in text[begin:last] else first
 
 
 def validate_claim(item: dict, sources: list[dict], index: int, checked: str) -> dict:

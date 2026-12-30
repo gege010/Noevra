@@ -119,7 +119,7 @@ Noevra starts without any configuration. To keep keys between sessions, copy [.e
 
 Two search keys make a clear difference:
 
-- **`OPENALEX_API_KEY`** gives fuller literature searches. OpenAlex often refuses searches without one; it is free at [openalex.org](https://openalex.org).
+- **`OPENALEX_API_KEY`** gives fuller literature searches. Without one, OpenAlex allows about a hundred searches a day, which is a handful of investigations; it is free at [openalex.org](https://openalex.org).
 - **`TAVILY_API_KEY`** adds web search with official sites and publication dates, for rules, prices and events. Without it, web search covers Wikipedia only.
 
 <details>

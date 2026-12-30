@@ -86,7 +86,7 @@ async def second_reading(
     by_id = {source.get("source_id"): source for source in sources}
 
     def pair(number: int, claim: dict, entry: dict) -> dict:
-        row = {"pair": number, "claim": claim["claim"], "passage": entry["passage"][:600]}
+        row = {"pair": number, "claim": claim["claim"], "passage": entry["passage"][:1000]}
         sentence = whole_sentence(entry["passage"], by_id.get(entry.get("source_id")))
         return row | ({"sentence": sentence} if sentence else {})
 

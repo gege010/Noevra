@@ -8,6 +8,8 @@ The version stays here until the owner approves a new one. Finished work is adde
 
 - **Research.** A loop that returns to search for open questions and reads public full text. A second reading judges every passage, and every sentence of the report is compared with its sources; the method page lists what was changed.
 - **Originals and neighbours.** A web page that retells a study leads to the study itself. Reference lists and later citations of the chosen papers are searched, and claims that carry the answer on one independent source are searched for again. Retracted work is left out, from every index.
+- **Landmark studies.** The reference lists of all reviews found are read together, so that the studies a field rests on reach the model. `scripts/coverage.py` measures this on six questions with known landmark studies, without a model.
+- **Tables.** Figures that papers and official pages give only in tables are read with their headings.
 - **Certainty.** Each finding gets a level by GRADE's criteria, set by code from concerns a model must give reasons for. Sources that share data are marked and count once, also when two papers follow the same cohort or a page only probably retells a study.
 - **Questions of fact.** A question one or two documents settle gets three searches and a short answer. Deep research is never shortened.
 - **What was left out.** Each search step lists the papers that were passed over, with the reason.
@@ -27,9 +29,18 @@ Known limits: the model decides whether a passage or sentence holds up, so resul
 ## Next
 
 - **Tell a cited trial from a pooled one.** A trial that a review cites counts as part of it. That is not always so, and errs toward fewer independent sources.
-- **Widen the quality set.** Five questions about invented places show whether the rules of evidence hold. They do not measure how well a real literature is covered.
+- **Widen the quality set.** Five questions about invented places show whether the rules of evidence hold. `scripts/coverage.py` measures search on real literatures; what is still missing is a measure of how well the finished report uses them.
 
 A side-by-side comparison with other research tools was considered and dropped by the owner.
+
+## The foundation, reviewed on 2026-12-30
+
+Decisions of the first versions were judged again by code, by the stored runs and by measurement.
+
+- **Kept.** FastAPI, SQLite, the plain interface and the five-step loop with separate checking. LangGraph does little here, but replacing it would not improve a report.
+- **Replaced.** Tables were thrown away. Results were offered in turn instead of by merit. Every depth stopped at 20 sources.
+- **Removed.** The Streamlit client, its requirements and unused code.
+- **Open.** The plan is written before any literature is seen.
 
 ## Later
 

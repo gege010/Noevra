@@ -16,8 +16,8 @@ planner -> researcher -> verifier -> second reading -+-> writer* -> reviewer -> 
 | Stage | Module | What it does |
 | --- | --- | --- |
 | Plan | `planner.py` | Splits the question into sub-questions and searches across three lanes. Uses the person's edited plan when there is one. |
-| Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, merges duplicates and opens public full text: web pages, PDFs and PubMed Central. The person's own documents join in the first round, on top of the source budget. |
-| Trace | `origins.py` | Works inside the search step. Checks every DOI with Crossref, which carries the Retraction Watch list, and leaves retracted work out. In the first round of standard and deep research it follows the chosen papers to what they cite and what cites them. It finds the study behind a web page: a model names the study, and code accepts a paper only when figures, or author and journal, agree with the page. It then marks sources that share data: retellings, versions, trials, named cohorts, the same people counted by the same authors, and reviews of the same studies. A page that only probably retells a study is never replaced by it, but the two count as one. |
+| Search | `researcher.py`, `tools.py`, `reading.py` | Queries the lanes at the same time, shares the source budget between them, puts the results in one order and opens public full text: PubMed Central through its own interface first, then web pages and PDFs. The person's own documents join in the first round, on top of the source budget. |
+| Trace | `origins.py` | Works inside the search step. Checks every DOI with Crossref, which carries the Retraction Watch list, and leaves retracted work out. In the first round it reads the reference lists of up to 40 reviews the searches found, and works that several of them cite join the results. In standard and deep research it then follows the chosen papers to what they cite and what cites them. It finds the study behind a web page: a model names the study, and code accepts a paper only when figures, or author and journal, agree with the page. It then marks sources that share data: retellings, versions, trials, named cohorts, the same people counted by the same authors, and reviews of the same studies. A page that only probably retells a study is never replaced by it, but the two count as one. |
 | Check | `verifier.py`, `evidence.py` | Proposes claims with quotes. Code then finds each quote in the source, drops the ones it cannot find and decides the status. Wide connections read batches at the same time; claims two batches both made are then merged. |
 | Second reading | `audit.py` | A separate call sees only a claim, a passage and the sentence it was cut from. It names what each compares, and says whether the passage states it, contradicts it or is unrelated. The status is computed again from that, also for claims the first reading left unverified despite an exact passage. |
 | Certainty | `certainty.py` | Runs once, before writing. A model names the design and GRADE concerns of each finding, each with a reason; code computes the level. A rating the authors give in their own quoted words comes before the model's concerns. A single study, or one read only as an abstract, never rates high. If the call fails, findings carry no level and the step log says so. |
@@ -26,7 +26,11 @@ planner -> researcher -> verifier -> second reading -+-> writer* -> reviewer -> 
 | Review | `reviewer.py` | Accepts, asks for a redraft, or sends named gaps back to search. |
 | Ask further | `followup.py` | Answers a question about a finished report from the same sources, opened again for that question, and compares each sentence of the answer as above. |
 
-For questions about rules, dates or events the planner names the sites of the bodies responsible. Tavily is then asked twice, once for those sites alone, and the two lists alternate: in one mixed search, commercial pages crowd out the official ones. Web sources carry their publication date. A web page that does not open directly is requested through Tavily's extraction, and one that stays shut gives its place to the next. From a long text, `portions` keeps the parts that hold the question's rarer words.
+For questions about rules, dates or events the planner names the sites of the bodies responsible. Tavily is then asked twice, once for those sites alone, and the two lists alternate: in one mixed search, commercial pages crowd out the official ones. Web sources carry their publication date. A web page that does not open directly is requested through Tavily's extraction, and one that stays shut gives its place to the next. A model chooses only from the start of the list it is shown, so the order decides what can be read. `researcher.weighed` ranks by places in the separate searches and by how many reviews cite a work, never by total citations, which favour famous work over direct work. Each scholarly search is also put to Europe PMC ordered by citations, at half weight.
+
+Tables are read row by row, in `reading.table_text`: every row becomes a sentence with the table's caption and each figure beside its heading, so that a quoted row can be judged alone. Figures are copied as printed.
+
+From a long text, `portions` keeps the parts that hold the question's rarer words.
 
 `tools.py` sends every index request through `_get`, which keeps that index's pace, retries a brief refusal and rests an index that asks for a long pause. An index that does not answer raises `SearchUnavailable`, which is never treated as "nothing found": the researcher asks others and records it as `unanswered` in the step log.
 
@@ -44,12 +48,13 @@ Every model takes the same steps: it plans, chooses its papers from titles and a
 
 | | Compact: quick / standard / deep | Wide: quick / standard / deep |
 | --- | --- | --- |
+| Sources, unless the person sets a number | 8 / 20 / 24 | 14 / 24 / 40 |
 | Searches | 4 / 6 / 8 | 5 / 8 / 12 |
 | Rounds of checking | 1 / 2 / 3 | 1 / 2 / 3 |
-| Pages opened per round | 4 / 6 / 10 | 6 / 10 / 16 |
+| Pages opened per round | 4 / 6 / 10 | 8 / 16 / 28 |
 | Redrafts | 1 / 1 / 2 | 1 / 1 / 2 |
-| Text kept of an opened paper | 6,000 characters | 24,000 characters |
-| Papers read in one call | A few, up to 10,000 characters | Up to 6, up to 75,000 characters |
+| Text kept of an opened paper | 6,000 characters | 30,000 characters |
+| Papers read in one call | A few, up to 10,000 characters | Up to 6, up to 90,000 characters |
 | Guidance | Short steps (`*_STEPS`) | A specialist's brief (`*_WIDE`) |
 | Another round starts when | A sub-question is open; at deep depth also when a claim that carries the answer has one independent source | A sub-question is open, or a claim that carries the answer has one independent source |
 

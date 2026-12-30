@@ -18,6 +18,7 @@ Windows, from the project root. On macOS and Linux use `.venv/bin/python`.
 python run.py                                 # install if needed, then serve http://127.0.0.1:8000
 .venv/Scripts/python.exe scripts/check.py     # every check, run side by side (about 25 seconds)
 .venv/Scripts/python.exe scripts/quality.py --provider groq --model openai/gpt-oss-20b   # known answers, spends quota
+.venv/Scripts/python.exe scripts/coverage.py           # do landmark studies reach the model; no model quota, about 50 OpenAlex searches
 .venv/Scripts/python.exe -m ruff format src tests scripts run.py
 ```
 
