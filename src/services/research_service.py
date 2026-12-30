@@ -190,7 +190,7 @@ class ResearchService:
         max_iterations: int = 10,
         include_academic: bool = True,
         include_web: bool = True,
-        sources_limit: int = 20,
+        sources_limit: int = 0,
         auth_type: str = "api_key",
         guidance: str = "",
         plan: dict | None = None,

@@ -15,7 +15,7 @@ def mock_db():
 @pytest.mark.asyncio
 async def test_create_job(mock_db):
     repo = JobRepository(mock_db)
-    job = await repo.create(job_id="test-123", query="Test query", depth="quick", sources_limit=10)
+    job = await repo.create(job_id="test-123", query="Test query", depth="quick")
     assert job.id == "test-123"
     mock_db.add.assert_called_once()
     mock_db.commit.assert_called_once()

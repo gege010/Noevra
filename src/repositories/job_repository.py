@@ -19,7 +19,6 @@ class JobRepository:
         provider: str = "groq",
         model: str = "llama-3.3-70b-versatile",
         depth: str = "standard",
-        sources_limit: int = 20,
         include_academic: bool = True,
         include_web: bool = True,
         output_format: str = "both",

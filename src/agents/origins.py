@@ -290,6 +290,31 @@ def same_record(one: dict, other: dict) -> bool:
     return one.get("title", "").casefold().strip() == other.get("title", "").casefold().strip()
 
 
+REVIEWS = 40  # reviews whose reference lists are read together
+LANDMARKS = 40
+
+
+async def landmarks(reviews: list[dict]) -> tuple[Counter, list[dict]]:
+    """What the reviews that a search found cite: how many cite each work, and the works most do.
+
+    Reviewers spent months finding the trials of a field. A study that several of them cite
+    belongs before the reader even when its own title does not match a search.
+    """
+    reviews = [review for review in reviews if review.get("doi")][:REVIEWS]
+    notices = await crossref_notices([review["doi"] for review in reviews])
+    counts: Counter = Counter()
+    for review in reviews:
+        notice = notices.get(review["doi"].casefold(), {})
+        if not notice.get("retracted"):
+            counts.update({row["doi"] for row in notice.get("cites") or []})
+    held = {review["doi"].casefold() for review in reviews}
+    wanted = [doi for doi, count in counts.most_common(LANDMARKS) if count > 1 and doi not in held]
+    works = [work for work in await works_by_doi(wanted) if has_text(work)]
+    place = {doi: n for n, doi in enumerate(wanted)}
+    works.sort(key=lambda work: place.get(work["doi"].casefold(), len(wanted)))
+    return counts, works
+
+
 async def leads(seeds: list[dict], subject: set[str], query: str) -> list[dict]:
     """What the chosen papers cite, and later work that cites them, on the same subject."""
     seeds = [seed for seed in seeds if seed.get("doi")]

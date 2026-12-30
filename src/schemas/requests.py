@@ -86,7 +86,9 @@ class ResearchRequest(ModelConnection):
     max_iterations: int = Field(
         default=10, ge=1, le=25, description="Maximum agent execution cycles"
     )
-    sources_limit: int = Field(default=20, ge=5, le=100)
+    sources_limit: int = Field(
+        default=0, ge=0, le=100, description="Most sources to read; 0 suits it to the depth"
+    )
     include_academic: bool = Field(default=True)
     include_web: bool = Field(default=True)
     documents: list[Annotated[str, Field(pattern="^[0-9a-f]{20}$")]] = Field(

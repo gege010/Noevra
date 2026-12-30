@@ -22,11 +22,6 @@ class SourceMetadata(BaseModel):
     relevance_score: float = Field(ge=0.0, le=1.0, default=0.5)
 
 
-class ArxivSource(SourceMetadata):
-    arxiv_id: str | None = None
-    abstract: str | None = None
-
-
 class ResearchResponse(BaseModel):
     job_id: str
     status: Literal[

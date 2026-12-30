@@ -24,7 +24,7 @@ class AgentState(TypedDict):
     documents: list[str]  # the person's own files, by identifier
     max_iterations: int
 
-    sources_limit: int
+    sources_limit: int  # 0 leaves it to the depth and the model
     unverified_claims: list[dict[str, Any]]
     contested_claims: list[dict[str, Any]]
 
@@ -76,7 +76,7 @@ def default_state(
     include_academic: bool = True,
     include_web: bool = True,
     max_iterations: int = 10,
-    sources_limit: int = 20,
+    sources_limit: int = 0,
     auth_type: str = "api_key",
     guidance: str = "",
     plan: dict[str, Any] | None = None,

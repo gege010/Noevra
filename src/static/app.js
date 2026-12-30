@@ -754,7 +754,7 @@ function runAgain(source) {
     citationSelect: "citation_style",
     sourceLimit: "sources_limit",
   }))
-    if (settings[key]) $(id).value = String(settings[key]);
+    if (settings[key] != null) $(id).value = String(settings[key]);
   for (const [id, key] of [
     ["includeAcademic", "include_academic"],
     ["includeWeb", "include_web"],

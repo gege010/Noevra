@@ -19,6 +19,7 @@ COMPACT = {"groq", "ollama", "custom"}
 class Capacity:
     wide: bool
     # Planning and search
+    sources: dict[str, int]  # read in one run, unless the person sets another number
     searches: dict[str, int]
     per_search: dict[str, int]
     pages: dict[str, int]
@@ -44,6 +45,7 @@ class Capacity:
 
 SMALL = Capacity(
     wide=False,
+    sources={"quick": 8, "standard": 20, "deep": 24},
     searches={"quick": 4, "standard": 6, "deep": 8},
     per_search={"quick": 6, "standard": 8, "deep": 10},
     pages={"quick": 4, "standard": 6, "deep": 10},
@@ -65,16 +67,17 @@ SMALL = Capacity(
 )
 WIDE = Capacity(
     wide=True,
+    sources={"quick": 14, "standard": 24, "deep": 40},
     searches={"quick": 5, "standard": 8, "deep": 12},
     per_search={"quick": 10, "standard": 12, "deep": 15},
-    pages={"quick": 6, "standard": 10, "deep": 16},
-    offered=70,
-    offered_text=700,
-    kept_text=24000,
+    pages={"quick": 8, "standard": 16, "deep": 28},
+    offered=90,
+    offered_text=600,
+    kept_text=30000,
     abstract=(6000, 3000, 1500),
-    full_text=(24000, 9000, 3000),
+    full_text=(30000, 9000, 3000),
     batch_sources=6,
-    batch_text=75000,
+    batch_text=90000,
     claims=14,
     details=6,
     quotes=(900, 500, 250),
@@ -99,7 +102,11 @@ def simple(state: dict) -> bool:
 
 def source_limit(state: dict) -> int:
     """Sources a run may hold. Own documents and traced originals come on top."""
-    limit = state.get("sources_limit", 20)
+    own = capacity(state).sources
+    depth = state.get("depth", "standard")
+    limit = state.get("sources_limit") or own.get(depth, own["standard"])
+    if depth == "quick":
+        limit = min(limit, own["quick"])
     if simple(state):
         limit = min(limit, FACT_SOURCES)
     traced = sum(bool(source.get("traced")) for source in state.get("sources") or [])

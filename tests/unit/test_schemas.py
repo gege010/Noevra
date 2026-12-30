@@ -2,12 +2,10 @@
 
 import pytest
 from importlib.metadata import version
-from datetime import date
 from pydantic import ValidationError
 from src.schemas.requests import ResearchRequest
 from src.schemas.responses import (
     SourceMetadata,
-    ArxivSource,
     ResearchStatus,
     ReportResponse,
     HealthResponse,
@@ -22,7 +20,7 @@ def test_research_request_valid():
     req = ResearchRequest(query="Impact of LLMs on software engineering")
     assert req.query == "Impact of LLMs on software engineering"
     assert req.depth == "standard"
-    assert req.sources_limit == 20
+    assert req.sources_limit == 0
 
 
 def test_research_request_uses_configured_provider_and_model(monkeypatch):
@@ -61,20 +59,6 @@ def test_source_metadata_defaults():
     assert src.source_type == "web"
     assert src.relevance_score == 0.5
     assert src.url is None
-
-
-def test_arxiv_source_fields():
-    src = ArxivSource(
-        title="Attention Is All You Need",
-        authors=["Ashish Vaswani", "Noam Shazeer"],
-        abstract="We propose a new simple network architecture...",
-        arxiv_id="1706.03762",
-        published_date=date(2017, 6, 12),
-        relevance_score=0.95,
-    )
-    assert src.source_type == "web"
-    assert len(src.authors) == 2
-    assert src.arxiv_id == "1706.03762"
 
 
 # ── ResearchStatus ─────────────────────────────────────────────────────────────

@@ -410,6 +410,25 @@ async def _europepmc(query: str, max_results: int) -> list[dict]:
     return results
 
 
+async def europepmc_search(query: str, max_results: int = 10) -> list[dict]:
+    """
+    The most cited work on a subject, from an index without a key or a daily allowance.
+
+    Its order by relevance rewards short records that repeat the words. Its order by citations
+    brings up the large trials and reviews that the other indexes bury.
+    """
+    words = " ".join(re.findall(r"[^\W_][\w-]*", query))
+    try:
+        results = await _europepmc(f"{words} sort_cited:y", max_results)
+        logger.info("europepmc_search_done", results_count=len(results))
+        return results
+    except SearchUnavailable:
+        raise
+    except Exception as exc:
+        logger.warning("europepmc_search_failed", error_type=type(exc).__name__)
+        return []
+
+
 async def works_by_doi(dois: list[str]) -> list[dict]:
     """Records with abstracts for known works, from OpenAlex or else from Europe PMC."""
     wanted = [doi for doi in dict.fromkeys(dois) if re.fullmatch(r"10\.\d{4,9}/[^\s,|?#\"]+", doi)]

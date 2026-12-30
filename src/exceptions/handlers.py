@@ -37,19 +37,7 @@ class AgentError(ResearchAssistantError):
     pass
 
 
-class MaxRetriesExceededError(AgentError):
-    pass
-
-
-class LLMTimeoutError(AgentError):
-    pass
-
-
 class ValidationSchemaError(ResearchAssistantError):
-    pass
-
-
-class StorageError(ResearchAssistantError):
     pass
 
 

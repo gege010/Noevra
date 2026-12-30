@@ -77,7 +77,7 @@ class Settings(BaseSettings):
     )
     google_project_id: str = Field(default="", alias="GOOGLE_CLOUD_PROJECT")
     research_timeout_seconds: int = Field(
-        default=900, ge=30, le=7200, alias="RESEARCH_TIMEOUT_SECONDS"
+        default=1200, ge=30, le=7200, alias="RESEARCH_TIMEOUT_SECONDS"
     )
     max_queued_jobs: int = Field(default=12, ge=1, le=100, alias="MAX_QUEUED_JOBS")
     database_url: str = Field(

@@ -6,7 +6,7 @@
     depth: ["quick", "standard", "deep"],
     language: ["en", "id"],
     citation: ["ieee", "apa", "nature", "harvard"],
-    sources: ["10", "20", "30", "50"],
+    sources: ["0", "10", "20", "30", "50"],
   };
   const preferences = {
     theme: "system",
@@ -16,7 +16,8 @@
     depth: "standard",
     language: "en",
     citation: "ieee",
-    sources: "20",
+    sources: "0",
+    revised: 1,
   };
   const fields = {
     appearanceTheme: "theme",
@@ -40,6 +41,8 @@
       const saved = JSON.parse(localStorage.getItem("scholar_preferences") || "{}");
       for (const [key, values] of Object.entries(allowed))
         if (values.includes(saved[key])) preferences[key] = saved[key];
+      // 20 was the default for every depth before the number could follow the depth.
+      if (!saved.revised && saved.sources === "20") preferences.sources = "0";
       if (typeof saved.provider === "string") preferences.provider = saved.provider;
       preferences.motion = saved.motion === true;
     } catch {}

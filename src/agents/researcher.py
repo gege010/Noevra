@@ -6,6 +6,7 @@ import asyncio
 from collections import Counter
 from datetime import date
 import json
+import math
 
 import structlog
 
@@ -15,6 +16,8 @@ from src.agents.contracts import Selection
 from src.agents.evidence import UNTRUSTED_DATA, dated, has_text
 from src.agents.llm_factory import create_llm
 from src.agents.origins import (
+    is_review,
+    landmarks,
     leads,
     relate,
     trace_originals,
@@ -27,6 +30,7 @@ from src.agents.tools import (
     SearchUnavailable,
     arxiv_search,
     crossref_search,
+    europepmc_search,
     extract_pages,
     open_full_texts,
     openalex_search,
@@ -41,6 +45,7 @@ ENGINE_NAMES = {
     "openalex": "OpenAlex",
     "crossref": "Crossref",
     "pubmed": "PubMed",
+    "europepmc": "Europe PMC",
     "arxiv": "arXiv",
     "web": "Web search",
 }
@@ -53,12 +58,46 @@ def words(text: str) -> set[str]:
 def subject_of(plan: list[dict]) -> set[str]:
     """The words most planned searches share: what the question is about, not how it is studied."""
     counts = Counter(w for task in plan for w in words(task.get("search_query") or ""))
-    return {word for word, count in counts.items() if count > 1 and count * 2 > len(plan)}
+    most = {word for word, count in counts.items() if count > 1 and count * 2 > len(plan)}
+    if most or len(plan) < 2:
+        return most
+    # Searches that name their subject in many ways share no word. The commonest ones stand in.
+    top = max(counts.values(), default=0)
+    return {word for word, count in counts.items() if count > 1 and count * 2 >= top}
 
 
 def on_subject(source: dict, subject: set[str]) -> bool:
     text = f"{source.get('title', '')} {source.get('snippet', '')}"
-    return not subject or len(subject & words(text)) > len(subject) // 2
+    return len(subject & words(text)) >= min(len(subject) // 2 + 1, 3) if subject else True
+
+
+def weighed(
+    lists: list[tuple[dict, list[dict], float]], subject: set[str], cited: Counter | dict
+) -> list[tuple[dict, dict]]:
+    """Results of every search in one order: what several searches or reviews point to first.
+
+    The model reads only the start of this list, so the order decides what it can choose. The
+    first results of each search still come early, so no direction of the plan is crowded out.
+    A paper's total citations do not count: they favour old and famous work over direct work.
+    """
+    first: dict[str, tuple[dict, dict]] = {}
+    score: Counter = Counter()
+    for task, rows, weight in lists:
+        for place, source in enumerate(rows):
+            key = source.get("title", "").casefold().strip(" .") or source.get("url", "")
+            first.setdefault(key, (task, source))
+            score[key] += weight * 20 / (20 + place)
+    for key, (task, source) in first.items():
+        text = f"{source.get('title', '')} {source.get('snippet', '')}"
+        score[key] += 0.6 * math.log2(1 + cited.get((source.get("doi") or "").casefold(), 0))
+        if subject:
+            score[key] -= 1 - min(1, 2 * len(subject & words(text)) / len(subject))
+        if not has_text(source):
+            score[key] -= 9
+        asked = terms(task.get("search_query", ""))
+        if asked and not asked & terms(text):
+            score[key] -= 3
+    return [first[key] for key, _ in score.most_common()]
 
 
 def trouble_note(trouble: dict[str, int], answered: dict[str, int]) -> str:
@@ -116,7 +155,7 @@ def own_documents(state: AgentState) -> list[dict]:
 async def read_sources(sources: list[dict], question: str, limit: int, room: Capacity) -> int:
     """Attach question-relevant excerpts from full text; the abstract always stays."""
     wanted = terms(question)
-    semaphore = asyncio.Semaphore(4)
+    semaphore = asyncio.Semaphore(6)
 
     def attach(source: dict, text: str) -> bool:
         if len(text) < 1500:
@@ -142,7 +181,14 @@ async def read_sources(sources: list[dict], question: str, limit: int, room: Cap
         if document:
             focus = wanted | terms(source["title"])
             source["excerpts"] = portions(document["text"], focus, room.kept_text)
-    pages, opened = [source for source in sources if readable_urls(source)], 0
+    opened = 0
+    # A public archive hands out whole papers with their tables, which pages often withhold.
+    filed = [s for s in sources if s.get("doi") and not s.get("excerpts")]
+    texts = await open_full_texts([source["doi"] for source in filed]) if filed else {}
+    for source in filed:
+        if opened < limit:
+            opened += attach(source, texts.get(source["doi"].casefold(), ""))
+    pages = [source for source in sources if readable_urls(source) and not source.get("excerpts")]
     while pages and opened < limit:
         # Pages that refuse to open make room for the next ones.
         batch, pages = pages[: limit - opened], pages[limit - opened :]
@@ -154,14 +200,6 @@ async def read_sources(sources: list[dict], question: str, limit: int, room: Cap
         }
         texts = await extract_pages(list(shut))
         opened += sum(attach(source, texts.get(url, "")) for url, source in shut.items())
-    # Most records carry no address of an open copy, but a public archive may hold one.
-    # A saved record says it was read, but only its excerpts show that the text is here.
-    closed = [s for s in sources if s.get("doi") and not s.get("excerpts")]
-    if opened < limit and closed:
-        texts = await open_full_texts([source["doi"] for source in closed])
-        for source in closed:
-            if opened < limit:
-                opened += attach(source, texts.get(source["doi"].casefold(), ""))
     return opened
 
 
@@ -259,9 +297,6 @@ async def researcher_node(state: AgentState) -> dict:
     room = capacity(state)
     per_search = room.per_search.get(depth, 6)
     limit, brief = source_limit(state), simple(state)
-    if depth == "quick":
-        extra = limit - state.get("sources_limit", 20)
-        limit = min(limit, (14 if room.wide else 8) + max(extra, 0))
     first_round = not state.get("current_iteration", 0)
     own = own_documents(state) if first_round else []
     seen_dois |= {source["doi"].casefold() for source in own if source["doi"]}
@@ -277,6 +312,7 @@ async def researcher_node(state: AgentState) -> dict:
         "openalex": openalex_search,
         "crossref": crossref_search,
         "pubmed": pubmed_search,
+        "europepmc": europepmc_search,
         "arxiv": arxiv_search,
         "web": tavily_search,
     }
@@ -307,7 +343,7 @@ async def researcher_node(state: AgentState) -> dict:
             requests[key] = asyncio.create_task(fetch(*key))
         return await requests[key]
 
-    async def retrieve(task: dict) -> tuple[dict, list[dict]]:
+    async def retrieve(task: dict) -> list[tuple[dict, list[dict], float]]:
         query = task.get("search_query") or state["query"]
         engine = task.get("target_engine", "openalex")
         if not academic:
@@ -315,38 +351,56 @@ async def researcher_node(state: AgentState) -> dict:
         elif engine not in engines or (engine == "web" and not web):
             engine = "openalex"
         sites = tuple(task.get("sites") or ())
-        results = await shared(engine, query, sites) if academic or web else []
+        if not (academic or web):
+            return []
+        # What a field cites most stands beside what matches the words best.
+        beside = ["europepmc"] if engine in ("openalex", "pubmed") and not brief else []
+        results, *more = await asyncio.gather(
+            shared(engine, query, sites), *(shared(name, query) for name in beside)
+        )
+        lists = [(task, results, 1.0)] + [(task, rows, 0.5) for rows in more]
         if not results and academic:
-            # Two other indexes together, since either may know little about the subject.
-            others = [name for name in ("crossref", "pubmed") if name != engine]
-            found = await asyncio.gather(*(shared(name, query) for name in others))
-            results = [
-                rows[index] for index in range(per_search) for rows in found if index < len(rows)
-            ]
-        if not results and web and engine != "web":
-            results = await shared("web", query)
-        return task, results
+            # Another index may know the subject, or take the words less strictly.
+            other = "openalex" if engine != "openalex" and "openalex" not in trouble else "crossref"
+            names = [name for name in (other, "pubmed") if name != engine]
+            found = await asyncio.gather(*(shared(name, query) for name in names))
+            lists += [(task, rows, 1.0) for rows in found]
+        if web and engine != "web" and not any(rows for _, rows, _ in lists):
+            lists.append((task, await shared("web", query), 1.0))
+        return lists
 
     tasks = searches_for(state)[:12]
     batches = (
         await asyncio.gather(*(retrieve(task) for task in tasks)) if len(existing) < budget else []
     )
-    # Take one result from each search in turn, so no lane can spend the whole budget.
-    ranked = [
-        (task, results[index])
-        for index in range(max((len(results) for _, results in batches), default=0))
-        for task, results in batches
-        if index < len(results)
-    ]
+    lists = [row for batch in batches for row in batch]
+    skipped: list[str] = []
 
-    def usefulness(pair: tuple[dict, dict]) -> tuple[bool, bool]:
-        task, source = pair
-        text = f"{source.get('title', '')} {source.get('snippet', '')}"
-        return not has_text(source), not terms(task.get("search_query", "")) & terms(text)
+    async def extra(step: str, work, nothing):
+        """A step that only adds sources must not cost the run what it already has."""
+        try:
+            return await work
+        except ResearchError:
+            raise
+        except Exception as exc:
+            logger.error("extra_search_failed", step=step, error_type=type(exc).__name__)
+            skipped.append(step)
+            return nothing
 
-    ranked.sort(key=usefulness)
-    # Indexes match loosely. Stray papers go last, or out when enough of the rest are relevant.
     subject = subject_of(state.get("plan") or tasks)
+    ranked, cited, landmark = weighed(lists, subject, {}), Counter(), []
+    if first_round and academic and not brief:
+        reviews = [s for _, s in ranked if is_review(s) and on_subject(s, subject)]
+        if reviews:
+            cited, landmark = await extra(
+                "Reference lists of reviews", landmarks(reviews), (cited, landmark)
+            )
+        for work in landmark:
+            work["found_through"] = "references"
+            lane = "independent" if is_review(work) else "primary"
+            lists.append(({"lane": lane}, [work], 0.5))
+        ranked = weighed(lists, subject, cited)
+    # Indexes match loosely. Stray papers go last, or out when enough of the rest are relevant.
     relevant = [pair for pair in ranked if on_subject(pair[1], subject)]
     strays = [pair for pair in ranked if not on_subject(pair[1], subject)]
     ranked = relevant if len(relevant) >= ENOUGH and not room.wide else relevant + strays
@@ -399,17 +453,6 @@ async def researcher_node(state: AgentState) -> dict:
         pairs = unseen([pair for pair in pairs if on_subject(pair[1], subject)])
         return await choose(state, pairs, chased_room, papers, left) if pairs else []
 
-    async def extra(step: str, work) -> list:
-        """A step that only adds sources must not cost the run what it already has."""
-        try:
-            return await work
-        except ResearchError:
-            raise
-        except Exception as exc:
-            logger.error("extra_search_failed", step=step, error_type=type(exc).__name__)
-            skipped.append(step)
-            return []
-
     pages = room.pages.get(depth, 6)
     added, opened = await admit(chosen, pages)
     if not sources:
@@ -421,18 +464,20 @@ async def researcher_node(state: AgentState) -> dict:
             "No usable sources were retrieved. Reword the question, or allow more source types."
         )
     chased, traced = [], []
-    skipped: list[str] = []
     if chased_room and time_for_more(state, 0.3):
         chased, more = await admit(
-            await extra("Reference lists", chase(added)), chased_room, found_through="references"
+            await extra("Reference lists", chase(added), []),
+            chased_room,
+            found_through="references",
         )
         added, opened = added + chased, opened + more
     if academic and not brief and added:
-        originals = await extra("Original studies", trace_originals(state, added, sources))
+        originals = await extra("Original studies", trace_originals(state, added, sources), [])
         traced, more = await admit(
             [({"lane": "primary"}, study) for study in originals], len(originals), traced=True
         )
         added, opened = added + traced, opened + more
+    followed = sum(source.get("found_through") == "references" for source in added)
     # A page points to its study by address until the study has a number.
     numbered = {source["url"]: source["source_id"] for source in sources}
     names, withdrawn = set(numbered.values()), {source.get("url") for source in retracted}
@@ -461,7 +506,7 @@ async def researcher_node(state: AgentState) -> dict:
                 + (f", chosen from {len(fresh)}" if len(fresh) > len(added) else "")
                 + (f", and {len(own)} of your own documents" if own else "")
                 + f"; {opened} opened in full text."
-                + (f" {len(chased)} came from reference lists and later citations." * bool(chased))
+                + (f" {followed} came from reference lists and later citations." * bool(followed))
                 + (f" {len(traced)} are the original studies behind web pages." * bool(traced))
                 + (f" {len(retracted)} left out because they were retracted." * bool(retracted))
                 + (f" {' and '.join(skipped)} could not be searched." * bool(skipped))

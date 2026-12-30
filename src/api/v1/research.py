@@ -145,7 +145,6 @@ async def start_research(
             provider=request.provider,
             model=request.model,
             depth=request.depth,
-            sources_limit=request.sources_limit,
             include_academic=request.include_academic,
             include_web=request.include_web,
             output_format=request.output_format,

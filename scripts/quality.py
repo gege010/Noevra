@@ -248,7 +248,7 @@ def only_these_texts() -> ExitStack:
     async def closed(*_, **__):
         return ""
 
-    for engine in ("openalex", "crossref", "pubmed", "arxiv", "tavily"):
+    for engine in ("openalex", "crossref", "pubmed", "europepmc", "arxiv", "tavily"):
         stack.enter_context(patch(f"src.agents.researcher.{engine}_search", new=search))
     for name, new in {
         "researcher.read_page": closed,

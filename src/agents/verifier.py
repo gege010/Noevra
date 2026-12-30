@@ -32,7 +32,7 @@ from src.agents.state import AgentState
 logger = structlog.get_logger()
 
 # Batches a wide connection reads at the same time.
-AT_ONCE = 3
+AT_ONCE = 4
 # Rounds of searching each depth may spend before writing with what it has.
 ROUNDS = {"quick": 1, "standard": 2, "deep": 3}
 

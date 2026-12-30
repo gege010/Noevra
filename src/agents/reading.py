@@ -19,6 +19,7 @@ import structlog
 logger = structlog.get_logger()
 
 MAX_BYTES = 3_000_000
+NAMED = {"User-Agent": "Noevra/1.0 (https://github.com/gege010/Noevra)"}
 # Reports and papers are often published only as PDF, and those are larger.
 MAX_PDF_BYTES = 25_000_000
 MAX_PDF_PAGES = 400
@@ -85,7 +86,8 @@ def portions(text: str, wanted: set[str], limit: int) -> list[str]:
     def value(index: int) -> float:
         block = joined[index]
         # Results carry figures; how a study was done stands early in the paper.
-        figures = min(len(re.findall(r"\d", block)) / 40, 3)
+        # A table is dense with them whatever it is about, so its words must earn its place.
+        figures = min(len(re.findall(r"\d", block)) / 40, 1 if " | " in block else 3)
         return sum(weight[term] for term in held[index]) + figures + (index < 3)
 
     chosen, room = set(), limit
@@ -111,16 +113,129 @@ async def resolve_public(host: str) -> bool:
     return bool(rows) and all(ipaddress.ip_address(row[4][0]).is_global for row in rows)
 
 
+TABLE_ROWS = 120
+TABLE_TEXT = 16000
+FIGURE = re.compile(r"\d")
+
+
+def _cell(tag) -> str:
+    text = " ".join(tag.get_text(" ", strip=True).split())
+    # A full stop and a capital inside a cell would end the sentence that the row becomes.
+    return re.sub(r"(?<=[.!?])\s+(?=[A-Z0-9“\"(])", ", ", text).rstrip(" .:;")
+
+
+def _grid(table) -> list[tuple[bool, list[str]]]:
+    """Rows of cells, each marked as heading or not, with merged cells repeated where they reach."""
+    held: dict[tuple[int, int], str] = {}
+    rows = []
+    for y, row in enumerate(table.find_all("tr")):
+        cells, x = [], 0
+        tags = row.find_all(["td", "th"], recursive=False)
+        for tag in tags:
+            while (y, x) in held:
+                x += 1
+            wide, tall = (
+                min(int(value), 40) if (value := str(tag.get(name) or "")).isdigit() else 1
+                for name in ("colspan", "rowspan")
+            )
+            text = _cell(tag)
+            for down in range(max(tall, 1)):
+                for along in range(max(wide, 1)):
+                    held[y + down, x + along] = text
+            x += max(wide, 1)
+        width = max((column for line, column in held if line == y), default=-1) + 1
+        cells = [held.get((y, column), "") for column in range(width)]
+        heading = row.find_parent("thead") is not None or (
+            bool(tags) and all(tag.name == "th" for tag in tags)
+        )
+        rows.append((heading, cells))
+    return rows
+
+
+def table_text(table, name: str) -> str:
+    """A table as one sentence for each row, every figure beside its column's heading.
+
+    Trials state most of their results only in tables. A row must make sense alone, because a
+    quoted passage is judged and shown without the rest of the table.
+    """
+    rows = _grid(table)
+    if rows and not any(heading for heading, _ in rows):
+        rows[0] = (True, rows[0][1])
+    heads: list[str] = []
+    group, lines = "", []
+    for heading, cells in rows:
+        if heading:
+            size = max(len(heads), len(cells))
+            above, cells = heads + [""] * (size - len(heads)), cells + [""] * (size - len(cells))
+            heads = [
+                part if not top or part == top else f"{top}, {part}" if part else top
+                for top, part in zip(above, cells)
+            ]
+            continue
+        filled = [cell for cell in cells if cell]
+        if len(set(filled)) == 1:
+            # A line across the table names the rows under it.
+            group = filled[0][:120]
+            continue
+        if not filled or not any(FIGURE.search(cell) for cell in cells[1:]):
+            continue
+        label = ", ".join(dict.fromkeys(part for part in (group, cells[0]) if part))
+        label = f"{label}: " if label else ""
+        values = [
+            f"{heads[n]}: {cell}" if n < len(heads) and heads[n] else cell
+            for n, cell in enumerate(cells[1:], 1)
+            if cell
+        ]
+        lines.append(f"{name} | {label}{'; '.join(values)}.")
+        if len(lines) >= TABLE_ROWS:
+            break
+    text = ""
+    for line in lines:
+        if len(text) + len(line) > TABLE_TEXT:
+            break
+        text += line + " "
+    return text.strip()
+
+
+def _name(*parts: str) -> str:
+    """What a table calls itself, short enough to stand in front of every row."""
+    text = ", ".join(part.strip(" .:") for part in parts if part.strip(" .:"))
+    text = re.sub(r"(?<=[.!?])\s+(?=[A-Z0-9“\"(])", ", ", " ".join(text.split())).replace(".,", ",")
+    return (text if len(text) <= 160 else text[:160].rsplit(" ", 1)[0]) or "Table"
+
+
+def _put_in_line(soup, tag, text: str) -> None:
+    """Replace a table by its sentences, as a paragraph where it stood."""
+    if text:
+        paragraph = soup.new_tag("p")
+        paragraph.string = text
+        (tag.find_parent("p") or tag).insert_after(paragraph)
+    tag.extract()
+
+
 def page_text(html: str) -> str:
     soup = BeautifulSoup(html, "html.parser")
     for tag in soup(
         ["script", "style", "nav", "footer", "header", "noscript", "aside", "form", "button", "svg"]
+        # Formulas carry their source code beside what a reader sees.
+        + ["annotation", "annotation-xml"]
     ):
         tag.extract()
     for node in soup.select(
         "[class*=reference], [class*=bibliograph], [class*=ltx_bib], [id*=reference], [role=doc-bibliography]"
     ):
         node.extract()
+    for table in soup.find_all("table"):
+        # Pages also use tables to arrange text. Those hold other tables or whole paragraphs.
+        if table.find("table") or table.find_parent("table"):
+            continue
+        cells = table.find_all(["td", "th"])
+        if len(cells) < 4 or any(len(cell.get_text()) > 600 for cell in cells):
+            continue
+        caption = table.find("caption") or (
+            figure.find("figcaption") if (figure := table.find_parent("figure")) else None
+        )
+        _put_in_line(soup, table, table_text(table, _name(_cell(caption) if caption else "")))
     root = soup.find("article") or soup.find("main") or soup.body or soup
     blocks = [
         " ".join(node.get_text(" ", strip=True).split()) for node in root.find_all(["p", "li"])
@@ -138,15 +253,21 @@ def article_text(xml: str) -> str:
     soup = BeautifulSoup(xml, "html.parser")
     if not soup.body:
         return ""
-    for tag in soup.body(["table-wrap", "fig", "ref-list", "supplementary-material"]):
+    for tag in soup.body(["fig", "ref-list", "supplementary-material"]):
         tag.extract()
-    for tag in soup.body.select("xref[ref-type=bibr]"):
+    for tag in soup.body.select("xref[ref-type=bibr], table-wrap xref"):
         tag.extract()
+    for tag in soup.body("table-wrap"):
+        label, caption = tag.find("label"), tag.find("caption")
+        table = tag.find("table")
+        name = _name(*(_cell(part) if part else "" for part in (label, caption)))
+        _put_in_line(soup, tag, table_text(table, name) if table else "")
     blocks = [" ".join(node.get_text(" ", strip=True).split()) for node in soup.body.find_all("p")]
     # Without their numbers, citations leave empty brackets behind.
     text = " ".join(block for block in blocks if len(block) >= 60)
     text = re.sub(r"\s*[\[(][\s,;–-]*[\])]", "", text)
-    return re.sub(r"\s+([.,;:)\]])", r"\1", text)
+    # A space before a figure such as .05 belongs there.
+    return re.sub(r"\s+([.,;:)\]])(?!\d)", r"\1", text)
 
 
 def untitled(title: str) -> bool:
@@ -253,7 +374,9 @@ async def read_page(url: str, details: dict | None = None) -> str:
                     return ""
                 if not await resolve_public(parts.hostname):
                     return ""
-                async with client.stream("GET", url) as response:
+                # Wikipedia answers only programs that say who runs them.
+                wiki = parts.hostname.endswith(".wikipedia.org")
+                async with client.stream("GET", url, headers=NAMED if wiki else None) as response:
                     if response.is_redirect:
                         url = urljoin(url, response.headers.get("location", ""))
                         continue

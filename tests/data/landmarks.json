@@ -1,0 +1,405 @@
+{
+ "vitamin-d-falls": {
+  "question": "Does vitamin D supplementation reduce the risk of falls in older adults?",
+  "landmarks": [
+   "10.1002/jcsm.12759",
+   "10.1210/clinem/dgaa311",
+   "10.7326/m20-3812",
+   "10.1016/s2213-8587(17)30103-1",
+   "10.1001/jama.2020.16909",
+   "10.1001/jama.2010.594",
+   "10.1001/jamainternmed.2015.7148",
+   "10.1016/s2213-8587(18)30265-1"
+  ],
+  "searches": [
+   {
+    "lane": "primary",
+    "title": "STURDY dose-finding fall trial",
+    "search_query": "STURDY vitamin D supplementation falls randomized trial",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "Large trials of falls in general older populations",
+    "search_query": "monthly high-dose vitamin D falls D-Health VITAL ViDA",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "Care-home and deficient populations",
+    "search_query": "vitamin D supplementation falls nursing home residents randomised",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "independent",
+    "title": "Cochrane reviews of fall prevention",
+    "search_query": "Cochrane interventions preventing falls older people vitamin D",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Meta-analyses by dose and baseline status",
+    "search_query": "vitamin D falls meta-analysis dose-response baseline 25-hydroxyvitamin D",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "High-dose bolus increasing falls",
+    "search_query": "annual high-dose oral vitamin D increased falls fractures",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "counter",
+    "title": "Null findings and trial sequential critiques",
+    "search_query": "vitamin D no effect falls trial sequential analysis",
+    "target_engine": "openalex"
+   }
+  ]
+ },
+ "alcohol-heart": {
+  "question": "Does moderate alcohol consumption protect against heart disease?",
+  "landmarks": [
+   "10.1001/jamanetworkopen.2023.6185",
+   "10.1016/s0140-6736(18)30134-x",
+   "10.1136/bmj.g4164",
+   "10.1016/s0140-6736(18)31772-0",
+   "10.1001/jamanetworkopen.2022.3849",
+   "10.15288/jsad.2016.77.185",
+   "10.1136/bmj.d671",
+   "10.1016/s0140-6736(18)31310-2"
+  ],
+  "searches": [
+   {
+    "lane": "primary",
+    "title": "Cohort meta-analysis of dose-response",
+    "search_query": "alcohol consumption coronary heart disease dose-response cohort",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "Randomized trials of alcohol intake",
+    "search_query": "randomized trial moderate alcohol consumption cardiometabolic biomarkers",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Mendelian randomization of alcohol",
+    "search_query": "Mendelian randomization alcohol cardiovascular disease ALDH2 ADH1B",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "independent",
+    "title": "Individual-participant risk thresholds analysis",
+    "search_query": "risk thresholds alcohol consumption individual-participant data current drinkers",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Abstainer bias and study quality",
+    "search_query": "alcohol mortality abstainer bias study quality meta-analysis",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "counter",
+    "title": "Binge and heavy episodic drinking",
+    "search_query": "heavy episodic drinking ischaemic heart disease risk",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "counter",
+    "title": "Atrial fibrillation and low intake",
+    "search_query": "low alcohol intake atrial fibrillation risk cohort",
+    "target_engine": "pubmed"
+   }
+  ]
+ },
+ "ssri-depression": {
+  "question": "Do SSRIs work better than placebo for mild to moderate depression in adults?",
+  "landmarks": [
+   "10.1001/jama.2009.1943",
+   "10.1371/journal.pmed.0050045",
+   "10.1016/s0140-6736(17)32802-7",
+   "10.1136/bmj-2021-067606",
+   "10.1016/s2215-0366(19)30366-9",
+   "10.1056/nejmsa065779",
+   "10.1186/s12888-016-1173-2"
+  ],
+  "searches": [
+   {
+    "lane": "primary",
+    "title": "Patient-level severity meta-analysis",
+    "search_query": "antidepressant drug effects depression severity patient-level",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "PANDA primary care sertraline trial",
+    "search_query": "sertraline primary care depressive symptoms PANDA trial",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "Minor and subthreshold depression trials",
+    "search_query": "antidepressants versus placebo minor depression randomized",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Comparative antidepressant network meta-analysis",
+    "search_query": "comparative efficacy acceptability antidepressant drugs network meta-analysis",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Regulatory participant-level response analysis",
+    "search_query": "FDA participant data antidepressant placebo response distribution",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Re-analyses challenging the severity effect",
+    "search_query": "baseline severity not moderate antidepressant efficacy individual data",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "independent",
+    "title": "Psychotherapy and alternatives compared with SSRIs",
+    "search_query": "psychotherapy versus pharmacotherapy mild moderate depression meta-analysis",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Clinical significance critique of SSRIs",
+    "search_query": "SSRIs versus placebo clinical significance trial sequential analysis",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "counter",
+    "title": "Selective publication of antidepressant trials",
+    "search_query": "selective publication antidepressant trials influence apparent efficacy",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Unblinding and active placebo",
+    "search_query": "active placebo unblinding antidepressant trials bias",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "SSRI harms and withdrawal",
+    "search_query": "SSRI adverse effects discontinuation symptoms systematic review",
+    "target_engine": "pubmed"
+   }
+  ]
+ },
+ "green-cities": {
+  "question": "Do greener cities improve mental health?",
+  "landmarks": [
+   "10.1001/jamanetworkopen.2018.0298",
+   "10.1073/pnas.1807504116",
+   "10.1177/0956797612464659",
+   "10.1021/es403688w",
+   "10.3390/ijerph120404354",
+   "10.1001/jamanetworkopen.2019.8209",
+   "10.1016/j.envres.2018.06.030"
+  ],
+  "searches": [
+   {
+    "lane": "primary",
+    "title": "Population greenness and depression",
+    "search_query": "urban greenness depression longitudinal cohort",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "Vacant-lot greening trial",
+    "search_query": "effect greening vacant land mental health",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "Urban relocation natural experiments",
+    "search_query": "urban green space moving mental health",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "primary",
+    "title": "Green interventions versus alternatives",
+    "search_query": "urban greening built environment control mental health",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "primary",
+    "title": "Children and lifelong mental health",
+    "search_query": "childhood residential green space psychiatric disorders",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Overall mental-health evidence",
+    "search_query": "urban green space mental health systematic review",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Intervention effects",
+    "search_query": "urban green space interventions mental health meta analysis",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Quality and access",
+    "search_query": "greenspace quality accessibility mental health review",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Confounding and selection",
+    "search_query": "greenness mental health residential selection confounding",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Null and inconsistent findings",
+    "search_query": "urban greenness depression null association",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "counter",
+    "title": "Displacement and inequity",
+    "search_query": "green gentrification displacement mental health",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Exposure measurement limitations",
+    "search_query": "NDVI greenspace mental health exposure misclassification",
+    "target_engine": "openalex"
+   }
+  ]
+ },
+ "fasting-muscle": {
+  "question": "Does intermittent fasting preserve muscle mass as well as ordinary calorie restriction?",
+  "landmarks": [
+   "10.1001/jamainternmed.2020.4153",
+   "10.1186/s12967-016-1044-0",
+   "10.1111/j.1467-789x.2011.00873.x",
+   "10.1056/nejmoa2114833",
+   "10.1002/oby.21581",
+   "10.1001/jamainternmed.2017.0936",
+   "10.1093/ajcn/nqz126"
+  ],
+  "searches": [
+   {
+    "lane": "primary",
+    "title": "Direct randomized comparisons",
+    "search_query": "intermittent fasting continuous restriction lean mass randomized",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "primary",
+    "title": "Exercise and muscle function",
+    "search_query": "time restricted eating resistance training strength randomized",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Synthesis of comparative trials",
+    "search_query": "intermittent fasting continuous restriction lean mass meta analysis",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "independent",
+    "title": "Age and protein considerations",
+    "search_query": "intermittent fasting older adults protein muscle review",
+    "target_engine": "pubmed"
+   },
+   {
+    "lane": "counter",
+    "title": "Measurement and study limitations",
+    "search_query": "fasting lean mass DXA hydration limitations",
+    "target_engine": "openalex"
+   }
+  ]
+ },
+ "remote-work": {
+  "question": "Does working from home reduce the productivity of knowledge workers, and does the answer differ between fully remote and hybrid work?",
+  "landmarks": [
+   "10.1038/s41586-024-07500-2",
+   "10.1093/qje/qju032",
+   "10.1038/s41562-021-01196-4",
+   "10.1086/721803",
+   "10.1002/smj.3251",
+   "10.1162/rest_a_01428"
+  ],
+  "searches": [
+   {
+    "lane": "primary",
+    "title": "Randomized hybrid work trial",
+    "search_query": "hybrid working from home retention performance experiment",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "primary",
+    "title": "Fully remote randomized and natural experiments",
+    "search_query": "working from home worker sorting productivity experiment",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "primary",
+    "title": "IT professionals personnel analytics data",
+    "search_query": "work from home productivity IT professionals analytics data",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "primary",
+    "title": "Remote selection versus treatment effects",
+    "search_query": "working remotely selection treatment market for remote work",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "primary",
+    "title": "Collaboration networks under firm-wide remote work",
+    "search_query": "effects of remote work collaboration among information workers",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "independent",
+    "title": "Meta-analysis of remote and hybrid performance",
+    "search_query": "remote hybrid work job performance meta-analysis",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "independent",
+    "title": "Work-from-anywhere and hybrid intensity field evidence",
+    "search_query": "hybrid work intensity field experiment work-from-anywhere productivity",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Proximity, mentoring and junior workers",
+    "search_query": "power of proximity coworkers feedback junior engineers",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Remote collaboration and breakthrough innovation",
+    "search_query": "remote collaboration fewer breakthrough ideas innovation",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Return-to-office mandates and firm performance",
+    "search_query": "return to office mandates firm performance evidence",
+    "target_engine": "openalex"
+   },
+   {
+    "lane": "counter",
+    "title": "Self-reported productivity measurement bias",
+    "search_query": "self-reported versus objective productivity telework bias",
+    "target_engine": "openalex"
+   }
+  ]
+ }
+}

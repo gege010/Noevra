@@ -7,7 +7,6 @@ with per-request API key and model selection.
 
 from __future__ import annotations
 
-from typing import Any
 import structlog
 from langchain_core.language_models.chat_models import BaseChatModel
 from src.config import get_settings
@@ -15,12 +14,7 @@ from src.config import get_settings
 logger = structlog.get_logger()
 settings = get_settings()
 
-from src.services.provider_service import provider_metadata, validate_endpoint, configured_key
-
-
-def get_available_providers() -> dict[str, Any]:
-    """Connection capabilities only; model availability comes from live discovery."""
-    return provider_metadata()
+from src.services.provider_service import validate_endpoint, configured_key
 
 
 def create_llm(
