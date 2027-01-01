@@ -7,7 +7,7 @@
 
 ### Ask a question. Find out what holds up.
 
-A research agent that runs on your computer and writes cited reports in which every claim opens the exact passage behind it.
+A research agent that runs on your computer and lets you open the source passages behind cited claims.
 
 [![CI](https://github.com/gege010/Noevra/actions/workflows/ci.yml/badge.svg)](https://github.com/gege010/Noevra/actions/workflows/ci.yml)
 [![Python 3.11 and 3.12](https://img.shields.io/badge/python-3.11%20%7C%203.12-0060c0)](pyproject.toml)
@@ -86,12 +86,14 @@ Stronger models read more and take longer.
 | **Plan** | The question is split into sub-questions and searches in three directions. You can edit the plan first. |
 | **Search and read** | OpenAlex, Crossref, arXiv, PubMed and the web are searched, reference lists followed, and public full text read. Retracted work is left out, and a news page leads to the study behind it where one can be found. |
 | **Check** | Claims are drawn from exact passages and judged again by a separate reading. Sources that share data count once. |
-| **Write** | The report is written from checked claims. Every sentence is then compared with its sources, and what they do not state is corrected or removed. |
+| **Write** | The report is written from checked claims. Noevra tries to compare each sentence with its sources and may correct or remove unsupported wording. |
 | **Review** | A reviewer accepts the draft, sends it back, or sends the agents back to search. |
 
 Reference lists come from source records, never from a model. The [architecture](ARCHITECTURE.md) describes each step in detail.
 
 > [!IMPORTANT]
+> If the sentence check fails or finishes only in part, you may still see a draft with citations. Look for “Not every sentence could be compared with its sources.” A review warning can take its place. If no citations remain after the check, Noevra shows the evidence alone.
+>
 > A finished report is not peer review. Paywalled papers are often judged by their abstract, and the report says so. Check the original sources before you rely on a finding.
 
 ## Connect a model
@@ -162,6 +164,8 @@ The checks use temporary storage and no provider quota. The JavaScript tests nee
 | [ROADMAP.md](ROADMAP.md) | Where the work stands and what is open |
 
 ## Contributing
+
+See the [contribution guide](CONTRIBUTING.md) for local commands and testing guidance.
 
 Report a problem in the [issues](https://github.com/gege010/Noevra/issues) with your operating system, Python version, the steps and what you expected. Remove keys and private research from logs first. For a code change, open a pull request that describes the behavior and the checks you ran.
 

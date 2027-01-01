@@ -6,7 +6,7 @@ Where the work stands. Update this file with every change that finishes or opens
 
 The version stays here until the owner approves a new one. Finished work is added to this list.
 
-- **Research.** A loop that returns to search for open questions and reads public full text. A second reading judges every passage, and every sentence of the report is compared with its sources; the method page lists what was changed.
+- **Research.** A loop that returns to search for open questions and reads public full text. A second reading judges every passage, and a separate check compares report sentences with their sources when available. The method page lists changes.
 - **Originals and neighbours.** A web page that retells a study leads to the study itself. Reference lists and later citations of the chosen papers are searched, and claims that carry the answer on one independent source are searched for again. Retracted work is left out, from every index.
 - **Landmark studies.** The reference lists of all reviews found are read together, so that the studies a field rests on reach the model. `scripts/coverage.py` measures this on six questions with known landmark studies, without a model.
 - **Tables.** Figures that papers and official pages give only in tables are read with their headings.

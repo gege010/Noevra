@@ -14,7 +14,7 @@ Students, researchers and analysts who will be asked "how do you know?". They ma
 2. **Search.** Queries OpenAlex, Crossref, arXiv, PubMed and the web, follows reference lists and later citations, opens the study behind a news page, leaves out retracted work, and reads full text where it is public. The person's own documents are read beside them.
 3. **Check.** Pulls exact passages, writes claims from them, then has a separate reading judge whether each passage really supports the claim.
 4. **Return.** Searches again for whatever is still open, within the depth the person chose.
-5. **Write and review.** Writes from checked claims only, then compares every sentence with its sources and corrects or removes what they do not state. A reviewer can send the draft back, or send the agents back to search.
+5. **Write and review.** Writes from checked claims only, then tries to compare each sentence with its sources and correct or remove unsupported wording. A cited draft can remain when the check is incomplete. A reviewer can send the draft back, or send the agents back to search.
 6. **Ask further.** Answers questions about the finished report from its own sources, checked the same way, and says when they do not hold the answer.
 
 ## Promises

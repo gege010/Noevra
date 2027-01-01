@@ -1,9 +1,17 @@
 .claude/
+/CLAUDE.md
 .env
 docs/*
 !docs/images/
-# Databases and generated reports (tracked examples are preserved)
-/data/
+# Keep local data private except for the three published examples.
+/data/*
+!/data/reports/
+/data/reports/*
+!/data/reports/examples/
+/data/reports/examples/*
+!/data/reports/examples/1b562d60_Comparison of RAG vs fine-tuning for domain-specif.md
+!/data/reports/examples/5f9c28e0_Impact of transformer architecture on modern NLP.md
+!/data/reports/examples/a187c891_State of reinforcement learning from human feedbac.md
 *.db
 *.db-wal
 *.db-shm
